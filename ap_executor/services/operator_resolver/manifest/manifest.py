@@ -22,6 +22,10 @@ class OperatorExecutionAsyncSpec(BaseModel):
     protocol: Literal["http"]
     start_endpoint: str
     poll_endpoint: str
+    # The field carrying the job id in the start response. Defaults to "id";
+    # ap-explanation returns "task_id". Descriptive of the operator's own API,
+    # which is exactly what a manifest is for.
+    id_field: str = "id"
 
 
 OperatorExecutionSpec = Annotated[
