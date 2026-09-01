@@ -11,10 +11,18 @@ class OperatorIOSpec(BaseModel):
     default: Optional[Any] = None
 
 
+# Auth is a property of the operator, so it is declared in the operator's own
+# manifest. "bearer" means the executor must attach a client-credentials token
+# (minted from its own OIDC_* environment) to every call; "none" is the default
+# and keeps every existing manifest working unchanged.
+OperatorAuth = Literal["none", "bearer"]
+
+
 class OperatorExecutionSyncSpec(BaseModel):
     mode: Literal["sync"]
     protocol: Literal["http"]
     endpoint: str
+    auth: OperatorAuth = "none"
 
 
 class OperatorExecutionAsyncSpec(BaseModel):
@@ -22,6 +30,7 @@ class OperatorExecutionAsyncSpec(BaseModel):
     protocol: Literal["http"]
     start_endpoint: str
     poll_endpoint: str
+    auth: OperatorAuth = "none"
 
 
 OperatorExecutionSpec = Annotated[

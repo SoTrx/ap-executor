@@ -21,5 +21,9 @@ class ExecutionHandle(BaseModel):
     execution_mode: Optional[str] = None
     # The operator's execution protocol (if known, "http" or "grpc")
     execution_protocol: Optional[str] = None
+    # The operator's declared auth ("none" or "bearer"). Carried here so the
+    # poll activity - which only receives an ExecutionHandle - knows whether to
+    # attach a bearer token, same reason execution_mode/protocol are carried.
+    auth: str = "none"
     # The operator's service instance (if known"). Ex: "http://localhost:8080"
     service_instance: Optional[str] = None

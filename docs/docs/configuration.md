@@ -9,6 +9,10 @@ All variables have working defaults matching the underlying SDKs' own defaults, 
 | Variable | Default | Description |
 |---|---|---|
 | `CONSUL_HTTP_ADDR` | `http://localhost:8500` | Consul agent address used for operator service discovery |
+| `OIDC_TOKEN_URL` | *(unset)* | Keycloak token endpoint. Required only for operators whose manifest declares `execution.auth: bearer` |
+| `OIDC_CLIENT_ID` | *(unset)* | The executor's service-account client id — required with `OIDC_TOKEN_URL` |
+| `OIDC_CLIENT_SECRET` | *(unset)* | The executor's client secret — required with `OIDC_TOKEN_URL` |
+| `OIDC_SCOPE` | `datagems` | Scope requested for the client-credentials token |
 | `DAPR_RUNTIME_HOST` | `localhost` | Dapr sidecar host |
 | `DAPR_GRPC_PORT` | `50001` | Dapr sidecar gRPC port |
 | `DAPR_HTTP_PORT` | `3500` | Dapr sidecar HTTP port |

@@ -6,11 +6,12 @@ Doing the registry lookup fresh on every activity attempt also means a
 Dapr-driven retry re-resolves the operator via Consul, self-healing if the
 previously-picked instance died mid-attempt.
 """
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Optional
 
 import httpx
 from dapr.ext.workflow import WorkflowActivityContext
 
+from ap_executor.services.auth import TokenProvider
 from ap_executor.services.executor.errors import OperatorExecutionError
 from ap_executor.services.executor.execution import OperatorInvocationInput
 from ap_executor.services.executor.execution_handle import ExecutionHandle
@@ -46,6 +47,8 @@ async def execute_operator_activity(
         [httpx.AsyncClient], OperatorResolver] = default_operator_resolver,
     execution_strategy_factory: Callable[[
         str, str], OperatorExecutionStrategy] = ExecutionStrategyFactory.create,
+    token_provider_factory: Callable[[],
+                                     Optional[TokenProvider]] = TokenProvider.from_env,
 ) -> dict:
     """
     Resolve an operator via Consul, fetch its manifest, and start its invocation.
@@ -55,15 +58,27 @@ async def execute_operator_activity(
         http_client_factory: Factory for an httpx.AsyncClient (default: httpx.AsyncClient)
         operator_resolver_factory: Factory for an OperatorResolver (default: Consul + HTTP manifest fetch)
         execution_strategy_factory: Factory for an OperatorExecutionStrategy (default: ExecutionStrategyFactory.create)
+        token_provider_factory: Factory for a TokenProvider, or None when the executor
+            has no OIDC credentials configured (default: TokenProvider.from_env)
     Returns:
         ExecutionHandle as a dict, to be passed back to the orchestrator for polling
     """
+    token_provider = token_provider_factory()
+
     async with http_client_factory() as http:
         # First, find out if the operator is registered and healthy, and fetch its manifest
         resolved = await (
             operator_resolver_factory(http)
             .resolve(inp.operator_name, inp.operator_version)
         )
+
+        # An operator that asks for a bearer token the executor cannot mint must
+        # fail loudly here rather than emitting a 401 that reads like its own fault.
+        if resolved.manifest.execution.auth == "bearer" and token_provider is None:
+            raise OperatorExecutionError(
+                resolved.manifest.operator,
+                "requires a bearer token but the executor has no OIDC credentials configured",
+            )
 
         # If healthy instance are found, filter the inputs to only those the manifest declares
         # and find the way the operator wants to be invoked (execution mode + protocol)
@@ -74,9 +89,13 @@ async def execute_operator_activity(
         )
 
         # Start the operator invocation and return an execution handle to the orchestrator
-        handle = await execution_strategy.start(http, resolved.instance, resolved.manifest, payload)
+        handle = await execution_strategy.start(
+            http, resolved.instance, resolved.manifest, payload,
+            token_provider=token_provider,
+        )
         handle.execution_mode = resolved.manifest.execution.mode
         handle.execution_protocol = resolved.manifest.execution.protocol
+        handle.auth = resolved.manifest.execution.auth
         handle.service_instance = f"{resolved.instance.address}:{resolved.instance.port}"
 
         return handle.model_dump(mode="json")
@@ -90,6 +109,8 @@ async def poll_operator_activity(
     http_client_factory: Callable[[], httpx.AsyncClient] = httpx.AsyncClient,
     execution_strategy_factory: Callable[[
         str, str], OperatorExecutionStrategy] = ExecutionStrategyFactory.create,
+    token_provider_factory: Callable[[],
+                                     Optional[TokenProvider]] = TokenProvider.from_env,
 ) -> dict:
     """
     Check the status of a previously started async operator invocation.
@@ -98,9 +119,12 @@ async def poll_operator_activity(
         handle: ExecutionHandle containing the operator invocation details
         http_client_factory: Factory for an httpx.AsyncClient (default: httpx.AsyncClient)
         execution_strategy_factory: Factory for an OperatorExecutionStrategy (default: ExecutionStrategyFactory.create)
+        token_provider_factory: Factory for a TokenProvider, or None when the executor
+            has no OIDC credentials configured (default: TokenProvider.from_env)
     Returns:
         Polling result as a dict, to be passed back to the orchestrator
     """
+    token_provider = token_provider_factory()
 
     async with http_client_factory() as http:
         # Use the execution mode + protocol from the handle to get the right
@@ -109,6 +133,6 @@ async def poll_operator_activity(
             handle.execution_mode,
             handle.execution_protocol
         )
-        result = await strategy.poll(http, handle)
+        result = await strategy.poll(http, handle, token_provider=token_provider)
 
         return result.model_dump(mode="json")
