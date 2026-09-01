@@ -145,7 +145,8 @@ def test_sync_http_manifest_self_served(tmp_path):
     body = yaml.safe_load(resp.text)
     assert body["operator"] == config.operator_name
     assert body["version"] == config.version
-    assert body["execution"] == {"mode": "sync", "protocol": "http", "endpoint": SYNC_EXECUTE_PATH}
+    assert body["execution"] == {
+        "mode": "sync", "protocol": "http", "endpoint": SYNC_EXECUTE_PATH, "auth": "none"}
     assert body["inputs"] == [{"name": "topic", "type": "string", "required": True, "default": None}]
     assert body["outputs"] == [{"name": config.output_name, "type": "string", "required": True, "default": None}]
 
@@ -164,4 +165,5 @@ def test_async_http_manifest_self_served(tmp_path):
         "start_endpoint": ASYNC_START_PATH,
         "poll_endpoint": "/jobs/{id}",
         "id_field": "id",
+        "auth": "none",
     }
