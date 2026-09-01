@@ -11,7 +11,10 @@ from ap_executor.services.operator_resolver import OperatorResolver
 from ap_executor.services.operator_resolver.factory import default_operator_resolver
 from ap_executor.workflows.runtime import wfr
 
+from .logger import configure_logging
+
 load_dotenv()
+configure_logging()
 logger = logging.getLogger(__name__)
 
 
