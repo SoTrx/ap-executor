@@ -163,4 +163,5 @@ def test_async_http_manifest_self_served(tmp_path):
         "protocol": "http",
         "start_endpoint": ASYNC_START_PATH,
         "poll_endpoint": "/jobs/{id}",
+        "id_field": "id",
     }

@@ -15,6 +15,17 @@ def _load_instance(name: str, parameters: dict) -> ApInstance:
     return ApInstance.model_validate({"ap": ap_json, "state": parameters})
 
 
+def _params(resolved: dict) -> dict:
+    """Drop the always-offered AP graph, leaving just the resolved operator params.
+
+    ``resolve_operator_input_values`` now injects ``nodes``/``edges`` for every
+    operator (``_filter_inputs`` drops them again for operators that don't
+    declare them). These tests are about the parameter/upstream wiring, so they
+    assert on what's left once that injection is peeled off.
+    """
+    return {k: v for k, v in resolved.items() if k not in ("nodes", "edges")}
+
+
 def test_leaf_input_comes_from_parameters():
     """An operator with no upstream wiring gets its inputs straight from state[node_id]."""
     instance = _load_instance(
@@ -23,7 +34,7 @@ def test_leaf_input_comes_from_parameters():
 
     resolved = instance.resolve_operator_input_values(TEXT_TO_SQL_ID)
 
-    assert resolved == {"nl": "show me all users"}
+    assert _params(resolved) == {"nl": "show me all users"}
 
 
 def test_upstream_output_mapped_into_downstream_input_with_rename():
@@ -34,7 +45,7 @@ def test_upstream_output_mapped_into_downstream_input_with_rename():
 
     resolved = instance.resolve_operator_input_values(SQL_PROVENANCE_ID)
 
-    assert resolved == {"sql": "SELECT 1"}
+    assert _params(resolved) == {"sql": "SELECT 1"}
 
 
 def test_upstream_overrides_same_named_parameter():
@@ -49,4 +60,4 @@ def test_upstream_overrides_same_named_parameter():
 
     resolved = instance.resolve_operator_input_values(SQL_PROVENANCE_ID)
 
-    assert resolved == {"sql": "SELECT 1"}
+    assert _params(resolved) == {"sql": "SELECT 1"}

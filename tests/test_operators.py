@@ -197,6 +197,77 @@ async def test_http_async_polling_strategy_start_then_poll_to_completion():
         assert handle.output == {"rows": 42}
 
 
+@pytest.mark.asyncio
+async def test_http_async_start_defaults_to_id_field():
+    """No ``id_field`` in the manifest -> the job id is read from ``id``."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"id": "job-1"})
+
+    manifest = OperatorManifest.model_validate(ASYNC_MANIFEST_JSON)
+    assert manifest.execution.id_field == "id"
+    instance = ServiceInstance(service_id="x", service_name="long-running-op",
+                               address="10.0.0.4", port=8080)
+    async with _client(handler) as http:
+        handle = await HttpAsyncPollingExecutionStrategy().start(http, instance, manifest, {})
+    assert handle.poll_endpoint == "http://10.0.0.4:8080/jobs/job-1"
+
+
+@pytest.mark.asyncio
+async def test_http_async_start_honours_configured_id_field():
+    """``id_field: task_id`` -> the job id is read from ``task_id``."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(202, json={"task_id": "abc-123", "status": "pending"})
+
+    manifest = OperatorManifest.model_validate(
+        {**ASYNC_MANIFEST_JSON, "execution": {**ASYNC_MANIFEST_JSON["execution"], "id_field": "task_id"}}
+    )
+    instance = ServiceInstance(service_id="x", service_name="long-running-op",
+                               address="10.0.0.4", port=8080)
+    async with _client(handler) as http:
+        handle = await HttpAsyncPollingExecutionStrategy().start(http, instance, manifest, {})
+    assert handle.poll_endpoint == "http://10.0.0.4:8080/jobs/abc-123"
+
+
+@pytest.mark.asyncio
+async def test_http_async_start_missing_id_field_raises_operator_error():
+    """A start response without the configured id field is an operator error
+    naming the operator and the keys present -- not a bare ``KeyError``."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(202, json={"status": "pending"})
+
+    manifest = OperatorManifest.model_validate(
+        {**ASYNC_MANIFEST_JSON, "execution": {**ASYNC_MANIFEST_JSON["execution"], "id_field": "task_id"}}
+    )
+    instance = ServiceInstance(service_id="x", service_name="long-running-op",
+                               address="10.0.0.4", port=8080)
+    async with _client(handler) as http:
+        with pytest.raises(OperatorExecutionError) as exc:
+            await HttpAsyncPollingExecutionStrategy().start(http, instance, manifest, {})
+    assert "Long Running Op" in str(exc.value)
+    assert "task_id" in str(exc.value)
+    assert "status" in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_http_async_poll_treats_failure_status_as_terminal_failure():
+    """Celery's ``failure`` spelling terminates the job as failed with its error."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/jobs":
+            return httpx.Response(200, json={"id": "job-1"})
+        return httpx.Response(200, json={"status": "failure", "error": "boom"})
+
+    manifest = OperatorManifest.model_validate(ASYNC_MANIFEST_JSON)
+    instance = ServiceInstance(service_id="x", service_name="long-running-op",
+                               address="10.0.0.4", port=8080)
+    strategy = HttpAsyncPollingExecutionStrategy()
+    async with _client(handler) as http:
+        handle = await strategy.start(http, instance, manifest, {})
+        handle = await strategy.poll(http, handle)
+    assert handle.done is True
+    assert handle.success is False
+    assert handle.error == "boom"
+
+
 def test_execution_strategy_factory_known_modes():
     assert isinstance(ExecutionStrategyFactory.create(
         "sync", "http"), HttpSyncExecutionStrategy)

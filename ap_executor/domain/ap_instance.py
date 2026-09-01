@@ -7,6 +7,12 @@ from moma_management.domain.generated.edges.edge_schema import EdgeLabel
 from moma_management.domain.generated.nodes.node_schema import Node
 from pydantic import BaseModel
 
+# One segment of a mapping expression: a bracketed dict key ``['name']`` or a
+# list index ``[0]``. Used by ``_parse_path`` to turn a mapping expression into
+# a real path; ``_last_key`` keeps its own single-key regex for the flat source
+# side.
+_SEG_RE = re.compile(r"\['([^']+)'\]|\[(\d+)\]")
+
 
 class ApInstance(BaseModel):
     """An AP *instance*: an AP template plus the runtime values to execute it with.
@@ -82,8 +88,28 @@ class ApInstance(BaseModel):
 
         Upstream-mapped values overlay (override) any same-named caller parameter.
         """
-        resolved: Dict[str, Any] = dict(
-            self.state.get(operator_id, {}))
+        # Every operator is *offered* the AP it belongs to, under the two names
+        # MoMaGraphModel uses on the wire. Operators whose manifest does not
+        # declare ``nodes``/``edges`` never see them --- ``_filter_inputs`` drops
+        # undeclared keys --- so this is invisible to every existing operator.
+        # Operators that DO declare them (ap-explanation, whose request body is a
+        # whole AP graph) get a body that is a valid AP without any translation
+        # layer.
+        #
+        # ``by_alias`` is load-bearing: ``Edge.from_`` is aliased to ``"from"``
+        # (a Python keyword), and an operator parsing this with moma_management's
+        # own models would reject ``"from_"``. ``mode="json"`` renders the UUID
+        # and enum values as the plain strings the wire needs (httpx ``json=``,
+        # the Dapr activity-input round trip).
+        #
+        # Dumping per call also hands each operator its own copy, so the nested
+        # writes below cannot leak from one operator's inputs into another's, nor
+        # mutate ``self.ap``.
+        resolved: Dict[str, Any] = {
+            "nodes": [n.model_dump(mode="json", by_alias=True) for n in self.ap.nodes],
+            "edges": [e.model_dump(mode="json", by_alias=True) for e in (self.ap.edges or [])],
+        }
+        resolved.update(self.state.get(operator_id, {}))
         output_index = self._output_index()
 
         for edge in self.ap.edges or []:
@@ -93,8 +119,8 @@ class ApInstance(BaseModel):
             edge_mapping = (
                 edge.properties.mapping if edge.properties else None) or {}
             for target_expr, source_expr in edge_mapping.items():
-                target_input = self._last_key(target_expr)
-                source_field = self._last_key(source_expr)
+                target_path = self._parse_path(target_expr)
+                source_field = self._last_key(source_expr)  # unchanged - outputs are flat
                 # Trace through a ResultType hop if present; otherwise the input
                 # edge points straight at the producing operator.
                 producer_id, output_name = output_index.get(
@@ -102,7 +128,8 @@ class ApInstance(BaseModel):
                 )
                 producer_result = self.state.get(producer_id)
                 if producer_result is not None and output_name in producer_result:
-                    resolved[target_input] = producer_result[output_name]
+                    self._write_path(
+                        resolved, target_path, producer_result[output_name])
 
         return resolved
 
@@ -130,8 +157,47 @@ class ApInstance(BaseModel):
 
         ``to['inputs']['sql']`` -> ``sql``; ``from['outputs']['query']`` -> ``query``.
         Falls back to the raw expression if it isn't bracketed.
+
+        Still used for the *source* side of a mapping and for ``_output_index``:
+        an operator's output is always a flat dict, so the last key is the whole
+        path there. The *target* side goes through ``_parse_path`` instead.
         """
-        # TODO: Replace by jsonpath parsing
         KEY_RE = re.compile(r"\['([^']+)'\]")
         keys = KEY_RE.findall(expr)
         return keys[-1] if keys else expr
+
+    def _parse_path(self, expr: str) -> "list[str | int]":
+        """Parse a mapping expression into a path of dict keys and list indices.
+
+        ``to['inputs']['sql']``                          -> ['sql']
+        ``to['inputs']['nodes'][1]['properties']['q']``  -> ['nodes', 1, 'properties', 'q']
+
+        The leading ``inputs`` segment is a marker naming the side of the
+        mapping, not a real container --- the dict being written to *is* the
+        inputs --- so it is dropped. Everything after it is a path into the
+        resolved input values.
+        """
+        segments: "list[str | int]" = [
+            key if key else int(idx) for key, idx in _SEG_RE.findall(expr)
+        ]
+        if segments and segments[0] == "inputs":
+            segments = segments[1:]
+        return segments or [expr]
+
+    def _write_path(self, target: Dict[str, Any], path: "list[str | int]", value: Any) -> None:
+        """Write ``value`` into ``target`` at ``path``, which must already exist.
+
+        Deliberately does not create missing containers: a mapping into a path
+        the AP does not have is a malformed AP, and failing here names the
+        expression, while silently creating ``{'nodes': {'1': ...}}`` would
+        surface much later as an operator rejecting a body for no visible reason.
+        """
+        cursor: Any = target
+        for segment in path[:-1]:
+            try:
+                cursor = cursor[segment]
+            except (KeyError, IndexError, TypeError) as exc:
+                raise ValueError(
+                    f"mapping target path {path!r} does not exist in the resolved inputs"
+                ) from exc
+        cursor[path[-1]] = value
