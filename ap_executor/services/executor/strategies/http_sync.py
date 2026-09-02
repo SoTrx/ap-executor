@@ -32,7 +32,7 @@ class HttpSyncExecutionStrategy:
             auth=spec.auth,
             token_provider=token_provider,
             json=inputs,
-            timeout=30.0,
+            timeout=spec.timeout_seconds,
         )
         if resp.is_error:
             raise OperatorExecutionError(

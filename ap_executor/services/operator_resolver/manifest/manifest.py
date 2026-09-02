@@ -18,11 +18,20 @@ class OperatorIOSpec(BaseModel):
 OperatorAuth = Literal["none", "bearer"]
 
 
+# Per-call HTTP timeout in seconds. 30.0 matches the previously hardcoded value
+# in the http strategies, so every manifest that doesn't set this keeps the
+# exact same behaviour. An LLM-backed operator's response time is dominated by
+# the model call itself and can legitimately run well past 30s regardless of how
+# simple the request is - see the deployment repo's in-dataset-discovery README.
+_DEFAULT_TIMEOUT_SECONDS = 30.0
+
+
 class OperatorExecutionSyncSpec(BaseModel):
     mode: Literal["sync"]
     protocol: Literal["http"]
     endpoint: str
     auth: OperatorAuth = "none"
+    timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS
 
 
 class OperatorExecutionAsyncSpec(BaseModel):
@@ -35,6 +44,9 @@ class OperatorExecutionAsyncSpec(BaseModel):
     # which is exactly what a manifest is for.
     id_field: str = "id"
     auth: OperatorAuth = "none"
+    # Timeout for the initial start-the-job POST only; the poll loop has no
+    # deadline (see http_async_polling.py's _TERMINAL_FAILURE comment).
+    timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS
 
 
 OperatorExecutionSpec = Annotated[

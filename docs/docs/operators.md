@@ -73,6 +73,8 @@ class OperatorManifest(BaseModel):
 
 The executor does `POST {base_url}{endpoint}` with the filtered inputs as the JSON body. A non-2xx response fails the operator (`OperatorExecutionError`); a 2xx response's JSON body **is** the operator's output dict.
 
+An optional `timeout_seconds` (float, default `30.0`) sets the per-call HTTP timeout for that `POST`. Leave it unset and the behaviour is identical to before the field existed; raise it for operators whose response time is legitimately long and outside their control — e.g. an LLM-backed operator where the model call dominates latency regardless of how simple the request is.
+
 **`async`** — a start+poll job pattern:
 
 ```json
@@ -84,7 +86,7 @@ The executor does `POST {base_url}{endpoint}` with the filtered inputs as the JS
 }
 ```
 
-- `POST {base_url}{start_endpoint}` with the filtered inputs; the response body must be JSON with an `"id"` field (the job id).
+- `POST {base_url}{start_endpoint}` with the filtered inputs; the response body must be JSON with an `"id"` field (the job id). An optional `timeout_seconds` (float, default `30.0`) bounds this start call only — the poll loop has no deadline.
 - The executor then polls `GET {base_url}{poll_endpoint.format(id=job_id)}` (i.e. `poll_endpoint` must contain a literal `{id}` placeholder) on its own `POLL_INTERVAL` cadence, not the operator's.
 - Each poll response is JSON with a `"status"` field:
 
