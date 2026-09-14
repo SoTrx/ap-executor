@@ -1,9 +1,10 @@
 # End-to-end CI stack: the real ap_executor service, a real Consul instance,
-# real Dapr Workflow infrastructure, and three magic_operator instances --
+# real Dapr Workflow infrastructure, and four magic_operator instances --
 # each paired with a plain Consul client agent (official hashicorp/consul
 # image, no custom registration code) that registers it and runs its health
 # check purely from a mounted service-definition file under consul-services/
-# -- wired together into the AP graph in e2e/magic_e2e.json.
+# -- wired together into the AP graphs in e2e/magic_e2e.json and
+# e2e/magic_instruction_e2e.json.
 #
 # Usage (run from the repo root):
 #   docker compose -f e2e/docker-compose.yml up -d --build
@@ -163,4 +164,32 @@ services:
       e2e-consul:
         condition: service_healthy
       e2e-magic-c:
+        condition: service_started
+
+  # --- The generic "Magic Operator": runtime-instruction mode --------------
+  # Same image and same mounted-declaration mechanism as A/B/C; the only
+  # difference is the declaration, which names an `instruction_input` instead
+  # of carrying a prompt_template. This is the deployment shape ap-management's
+  # planner targets.
+  e2e-magic-op:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: magic-operator
+    volumes:
+      - ./declarations/magic-operator.yaml:/config/magic-operator.yaml:ro
+    environment:
+      - MAGIC_OPERATOR_CONFIG_PATH=/config/magic-operator.yaml
+      - MAGIC_OPERATOR_LLM_PROVIDER=mock
+      - MAGIC_OPERATOR_PORT=8000
+
+  e2e-consul-agent-op:
+    image: hashicorp/consul:2.0
+    command: [ "agent", "-node=magic-operator-agent", "-retry-join=e2e-consul", "-client=0.0.0.0", "-config-dir=/consul/config", "-data-dir=/consul/data" ]
+    volumes:
+      - ./consul-services/magic-operator.hcl:/consul/config/service.hcl:ro
+    depends_on:
+      e2e-consul:
+        condition: service_healthy
+      e2e-magic-op:
         condition: service_started

@@ -1,0 +1,16 @@
+# magic_operator's own declaration for the *generic* "Magic Operator" --
+# the one ap-management's planner emits for a step no catalogued AP covers.
+# Mounted read-only, path given via MAGIC_OPERATOR_CONFIG_PATH.
+#
+# Unlike the other declarations here it carries no prompt_template: setting
+# `instruction_input` puts it in runtime-instruction mode, where the prompt is
+# the value of that input, written by the planner and delivered per request.
+# That is also what makes the served manifest set `additional_inputs: true` --
+# the payload input beside the instruction is named after whichever upstream
+# output the step consumes (`summary`, here), a name chosen per plan and
+# therefore impossible to declare in this file.
+name: Magic Operator
+version: "1.0.0"
+execution_mode: sync_http
+output_name: response
+instruction_input: instruction

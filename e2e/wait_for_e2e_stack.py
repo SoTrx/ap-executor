@@ -12,7 +12,7 @@ from typing import Sequence
 
 import httpx
 
-DEFAULT_SERVICE_SLUGS = ("magic-echo-a", "magic-echo-b", "magic-combine")
+DEFAULT_SERVICE_SLUGS = ("magic-echo-a", "magic-echo-b", "magic-combine", "magic-operator")
 
 
 def wait_for_stack(

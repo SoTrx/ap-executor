@@ -1,0 +1,140 @@
+{
+  "$schema": "https://raw.githubusercontent.com/datagems-eosc/moma-management/refs/tags/v2.3.0/moma_management/domain/schema/moma.schema.json",
+  "nodes": [
+    {
+      "id": "e0000000-0000-0000-0000-000000000001",
+      "labels": [
+        "Analytical_Pattern"
+      ],
+      "properties": {
+        "name": "Magic Instruction E2E Test Pattern",
+        "description": "A catalogued producer feeding the generic magic operator, shaped exactly like what ap-management's planner emits: the magic step's payload input is named after the upstream output it consumes, and its instruction is an instantiation-time parameter.",
+        "process": "e2e-test",
+        "publishedDate": "2026-09-14"
+      }
+    },
+    {
+      "id": "e0000000-0000-0000-0000-000000000002",
+      "labels": [
+        "Magic_Echo_A_Operator",
+        "Operator"
+      ],
+      "properties": {
+        "name": "Magic Echo A",
+        "description": "Stands in for a catalogued AP step: renders a summary prompt for a topic and returns the (mocked) LLM response.",
+        "version": "1.0.0",
+        "step": 1,
+        "inputs": [
+          {
+            "name": "topic",
+            "type": "string",
+            "required": true,
+            "default": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "summary",
+            "type": "string",
+            "required": true,
+            "default": ""
+          }
+        ]
+      }
+    },
+    {
+      "id": "e0000000-0000-0000-0000-000000000003",
+      "labels": [
+        "ResultType",
+        "string"
+      ],
+      "properties": {
+        "name": "summary"
+      }
+    },
+    {
+      "id": "e0000000-0000-0000-0000-000000000004",
+      "labels": [
+        "Magic_Operator",
+        "Operator"
+      ],
+      "properties": {
+        "name": "Magic Operator",
+        "description": "The generic LLM-backed operator filling a step no catalogued AP covers.",
+        "version": "1.0.0",
+        "step": 2,
+        "inputs": [
+          {
+            "name": "instruction",
+            "type": "string",
+            "required": true,
+            "default": "",
+            "wiring": "parameter"
+          },
+          {
+            "name": "summary",
+            "type": "string",
+            "required": true,
+            "default": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "response",
+            "type": "string",
+            "required": true,
+            "default": ""
+          }
+        ]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "e0000000-0000-0000-0000-000000000001",
+      "to": "e0000000-0000-0000-0000-000000000002",
+      "labels": [
+        "consist_of"
+      ]
+    },
+    {
+      "from": "e0000000-0000-0000-0000-000000000001",
+      "to": "e0000000-0000-0000-0000-000000000004",
+      "labels": [
+        "consist_of"
+      ]
+    },
+    {
+      "from": "e0000000-0000-0000-0000-000000000002",
+      "to": "e0000000-0000-0000-0000-000000000003",
+      "labels": [
+        "output"
+      ],
+      "properties": {
+        "mapping": {
+          "to['summary']": "from['outputs']['summary']"
+        }
+      }
+    },
+    {
+      "from": "e0000000-0000-0000-0000-000000000003",
+      "to": "e0000000-0000-0000-0000-000000000004",
+      "labels": [
+        "input"
+      ],
+      "properties": {
+        "mapping": {
+          "to['inputs']['summary']": "from['summary']"
+        }
+      }
+    },
+    {
+      "from": "e0000000-0000-0000-0000-000000000004",
+      "to": "e0000000-0000-0000-0000-000000000002",
+      "labels": [
+        "follows"
+      ],
+      "properties": {}
+    }
+  ]
+}
