@@ -11,10 +11,10 @@ For each `Operator` node in the AP graph, in topological order (`ApInstance.iter
    - looks up a healthy instance in Consul by service name (`ConsulRegistryClient.resolve_operator`, `services/operator_resolver/registry/consul_registry.py`);
    - fetches that instance's manifest at `GET {base_url}/.well-known/operator.yaml` (`HttpManifestRetriever`, `services/operator_resolver/manifest/http_manifest_retriever.py`).
 3. **Bind datasets** — if the run names datasets (`ApInstance.datasets`) and the manifest binds an input to one, the executor writes the dataset's connection into that input (see [Dataset-bound inputs](#dataset-bound-inputs)).
-4. **Filter inputs to the manifest's declared contract** — `_filter_inputs` (`workflows/operator_execution.py`) drops any resolved input the manifest doesn't declare, fills in declared defaults, and raises `OperatorExecutionError` (`services/executor/errors.py`) if a required input (no default) is still missing. This is the only validation the executor does on inputs before calling the operator.
+4. **Filter inputs to the manifest's declared contract** — `_filter_inputs` (`workflows/operator_execution.py`) drops any resolved input the manifest doesn't declare, fills in declared defaults, and raises `OperatorExecutionError` (`services/executor/errors.py`) if a required input (no default) is still missing. This is the only validation the executor does on inputs before calling the operator. An operator whose manifest sets `additional_inputs: true` additionally receives the undeclared ones (see below).
 5. **Dispatch via the manifest's declared execution mode** — `ExecutionStrategyFactory.create(mode, protocol)` (`services/executor/strategies/factory.py`) picks `HttpSyncExecutionStrategy` or `HttpAsyncPollingExecutionStrategy`, which calls the operator over HTTP.
 6. **Poll until done** (async operators only) — the orchestrator itself owns the polling cadence (`POLL_INTERVAL = 5s`, `workflows/ap_execution.py`), calling the `poll_operator_activity` activity on a Dapr timer until the handle reports `done`. This is intentional: polling from inside the orchestrator (rather than blocking one activity call for the operator's whole duration) means a slow operator never ties up a worker slot, and each poll re-resolves nothing — it just re-checks the same job via the handle it already has.
-7. **Propagate the result** — on completion, the operator's output dict is written into `instance.state[operator_id]`, making it available to any downstream operator resolved later in the same run, and an `OperatorResult` (success or error) is appended to the execution's result list.
+7. **Propagate the result** — on completion, the operator's output dict is written into `instance.state[operator_id]`, making it available to any downstream operator resolved later in the same run, and an `OperatorResult` (success or error) is appended to the execution's result list. A failed operator ends the run: the ones after it would only get a missing or error-shaped input.
 
 None of this is operator-specific configuration on the executor side — an operator becomes callable purely by satisfying the contract below.
 
@@ -59,6 +59,7 @@ class OperatorManifest(BaseModel):
     execution: OperatorExecutionSpec       # see below — discriminated on "mode"
     inputs: List[OperatorIOSpec] = []
     outputs: List[OperatorIOSpec] = []
+    additional_inputs: bool = False
 ```
 
 `inputs`/`outputs` here describe the operator's own contract (used for input filtering/defaults, see step 4 above); they should match — but are validated independently from — the `inputs`/`outputs` declared on the operator's node in the AP graph itself (used for dataflow wiring between operators, see below).
@@ -95,6 +96,19 @@ Formats live in `services/datasets/formats.py`. To support a new operator, add a
 | Format | Shape | Used by |
 |---|---|---|
 | `db_info` | `{db_host, db_port, db_database, db_schema, db_username, db_pass}` | in-dataset-discovery `/text2sql` |
+
+### `additional_inputs` — for operators whose input names aren't known until plan time
+
+Default `false`: the executor forwards exactly what `inputs` declares and drops the rest, which is what every ordinary operator wants. Setting it `true` also forwards the resolved inputs the manifest does *not* list, taking the AP graph node as the authority on their names.
+
+This exists for **generic** operators, which cannot declare their input names in advance because those names don't exist yet when the operator is deployed. The concrete case is ap-management's magic operator: its manifest declares only the `instruction` carrying the prompt it is given at run time, while the payload input beside it is named per plan, after whichever upstream output that step consumes. Without this the executor would drop the payload and the operator would prompt an LLM with an instruction and no data.
+
+Two things stay unchanged when it is set:
+
+- **Declared inputs are still enforced.** A declared-required input with no default still fails the operator before the call; `additional_inputs` adds names, it does not relax the contract.
+- **The AP graph is not part of the passthrough.** The `nodes`/`edges` the executor offers every operator (see [Wiring into an AP graph](#3-wiring-into-an-ap-graph)) are injected by the executor, not requested by the AP, so an operator only gets them by declaring them explicitly. Otherwise every generic operator would be handed a whole AP it never asked for.
+
+`magic_operator/` sets it from its own declaration — see [Prompting modes](configuration.md#prompting-modes).
 
 ### Execution modes
 
@@ -250,12 +264,16 @@ Finally, register the running instance in Consul under the slugified operator na
 
 `magic_operator/` is a more complete reference operator than the minimal examples above: it self-serves its own manifest (built from its declaration at startup, always consistent with the routes it actually registers — see step 4 above), validates its declared inputs, renders a customizable prompt template against them, calls an LLM through a pluggable provider (a deterministic `mock` provider by default — no network, no secrets, no cost — or a real `litellm`-backed provider as an opt-in extra), and returns the response as its single output. Its declaration — name, version, inputs, `execution_mode` (`sync_http` or `async_http`), prompt template — lives in a mounted YAML file (`MAGIC_OPERATOR_CONFIG_PATH`) — see `docs/docs/configuration.md` for the full reference. It's fully self-sufficient: no sidecar of any kind fronts it, just a Consul client agent alongside it in the Compose e2e stack (step 4 above).
 
-It's used by the CI end-to-end test suite (`tests/e2e/`, `e2e/docker-compose.yml`) to exercise the executor's full HTTP contract for real — real Consul, real Dapr workflow, real HTTP, multiple operators wired together in one AP graph (`e2e/magic_e2e.json`) — proving the executor and multi-operator dataflow wiring work together for real, not just against in-process fakes. See `docs/docs/development.md` for how to run it locally.
+Its declaration also selects where its prompt comes from: a `prompt_template` fixed at deployment time, or an `instruction_input` whose value carries the prompt per request — the mode ap-management's planner drives, and the one that makes it set `additional_inputs` on its manifest. See [Prompting modes](configuration.md#prompting-modes).
+
+It's used by the CI end-to-end test suite (`tests/e2e/`, `e2e/docker-compose.yml`) to exercise the executor's full HTTP contract for real — real Consul, real Dapr workflow, real HTTP, multiple operators wired together in one AP graph (`e2e/magic_e2e.json`) — proving the executor and multi-operator dataflow wiring work together for real, not just against in-process fakes. A second graph (`e2e/magic_instruction_e2e.json`) covers the planner's magic-operator contract: an instruction delivered as an instantiation parameter, and a payload input named after the upstream output it consumes. See `docs/docs/development.md` for how to run it locally.
 
 ## Checklist
 
 - [ ] Service registers in Consul as `<slug of the AP node's "name" property>`, with a passing health check (and `Service.Meta.version` if the AP pins a version).
 - [ ] `GET /.well-known/operator.yaml` returns a valid `OperatorManifest` (`manifest_version`, `operator`, `version`, `execution`, `inputs`, `outputs`) as YAML.
+- [ ] If — and only if — the operator is generic and its input names are chosen per AP rather than at deployment time, the manifest sets `additional_inputs: true`.
+- [ ] `execution.timeout_seconds` is raised above the default `30.0` if the operator's own work (an LLM call, say) can legitimately outlast it.
 - [ ] `execution.mode`/`protocol` is `sync`/`http` or `async`/`http` (the only two currently supported).
 - [ ] Sync: `execution.endpoint` returns the output dict directly on 2xx.
 - [ ] Async: `execution.start_endpoint` returns `{"id": ...}`; `execution.poll_endpoint` contains a literal `{id}` placeholder and returns `{"status": ..., "result": ...}` / `{"status": ..., "error": ...}` using the status vocabulary above.

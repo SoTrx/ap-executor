@@ -84,3 +84,14 @@ class OperatorManifest(BaseModel):
     execution: OperatorExecutionSpec
     inputs: List[OperatorIOSpec] = []
     outputs: List[OperatorIOSpec] = []
+    # Opt-in escape hatch for an operator whose input *names* are only known at
+    # plan time. The executor normally forwards exactly what `inputs` declares
+    # and drops the rest; an operator that sets this also receives the AP node's
+    # undeclared inputs verbatim (see `_filter_inputs`, workflows/operator_execution.py).
+    #
+    # This exists for the generic "magic" operator: ap-management's planner names
+    # its payload input after the upstream output it consumes, so the *deployed*
+    # operator cannot declare that name in advance -- only the `instruction`
+    # carrying its runtime prompt. Defaults to False, so every operator that does
+    # not ask for it keeps the strict, declared-only contract.
+    additional_inputs: bool = False

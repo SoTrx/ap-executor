@@ -13,6 +13,15 @@ from pydantic import BaseModel, field_validator
 # side.
 _SEG_RE = re.compile(r"\['([^']+)'\]|\[(\d+)\]")
 
+# The keys ``resolve_operator_input_values`` injects into every operator's
+# resolved inputs: the AP's own graph, under the two names MoMaGraphModel uses
+# on the wire. They are *offered*, not requested -- an operator only ever sees
+# them by declaring them in its manifest. ``_filter_inputs``
+# (workflows/operator_execution.py) reads this back so that an operator opting
+# into ``additional_inputs`` gets its undeclared *data* inputs without also
+# being handed the whole graph it never asked for.
+AP_GRAPH_INPUT_KEYS = frozenset({"nodes", "edges"})
+
 
 def _unwrap_inputs(values: Any) -> Any:
     """``{"inputs": {...}}`` becomes ``{...}``; anything else is left as is."""

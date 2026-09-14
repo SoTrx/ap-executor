@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, Optional
 import httpx
 from dapr.ext.workflow import WorkflowActivityContext
 
+from ap_executor.domain.ap_instance import AP_GRAPH_INPUT_KEYS
 from ap_executor.services.auth import TokenProvider
 from ap_executor.services.datasets import (
     DatasetCatalog,
@@ -31,7 +32,6 @@ from ap_executor.workflows.runtime import wfr
 
 
 def _filter_inputs(raw_inputs: Dict[str, Any], manifest: OperatorManifest) -> Dict[str, Any]:
-    """Keep only the keys the manifest declares, applying defaults / raising on missing-required."""
     filtered: Dict[str, Any] = {}
     for spec in manifest.inputs:
         if raw_inputs.get(spec.name) is not None:
@@ -41,6 +41,12 @@ def _filter_inputs(raw_inputs: Dict[str, Any], manifest: OperatorManifest) -> Di
                 manifest.operator, f"missing required input '{spec.name}'")
         else:
             filtered[spec.name] = spec.default
+
+    if manifest.additional_inputs:
+        for name, value in raw_inputs.items():
+            if name not in filtered and name not in AP_GRAPH_INPUT_KEYS:
+                filtered[name] = value
+
     return filtered
 
 

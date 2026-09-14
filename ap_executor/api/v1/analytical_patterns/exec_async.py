@@ -65,6 +65,27 @@ async def execute_ap_async(
     return AsyncExecutionTaskResponse(task_id=instance_id, status="pending")
 
 
+def _progress_snapshot(state) -> Optional[Any]:
+    """The in-flight ``ExecutionResult`` the workflow publishes as its custom
+    status (see ``workflows.ap_execution._publish_progress``).
+
+    This is what lets a caller render per-operator progress instead of watching a
+    scalar ``"running"`` for the whole execution. Returns ``None`` before the
+    first operator is dispatched, and tolerates a custom status this executor did
+    not write — the workflow is still perfectly pollable without one, so a
+    malformed status must never fail the poll.
+    """
+    raw = getattr(state, "serialized_custom_status", None)
+    if not raw:
+        return None
+    try:
+        return loads(raw)
+    except ValueError:
+        logger.warning("Ignoring non-JSON workflow custom status for %s",
+                       state.instance_id)
+        return None
+
+
 async def get_task_status(task_id: str, client: WorkflowClientDep) -> TaskStatusResponse:
     """Poll the status / result of a previously dispatched execution's workflow instance."""
 
@@ -83,4 +104,8 @@ async def get_task_status(task_id: str, client: WorkflowClientDep) -> TaskStatus
             error = state.failure_details.message if state.failure_details else "Execution failed"
             return TaskStatusResponse(task_id=task_id, status=task_status, error=error)
         case _:
-            return TaskStatusResponse(task_id=task_id, status=task_status)
+            return TaskStatusResponse(
+                task_id=task_id,
+                status=task_status,
+                result=_progress_snapshot(state),
+            )
