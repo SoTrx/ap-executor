@@ -1,8 +1,14 @@
 """The magic operator ASGI app: serves its own manifest (self-sufficient --
-no sidecar of any kind fronts it), validates its declared inputs, renders a
-customizable prompt template against them, calls the configured LLM
-provider, and returns the response as its single output. Serves either
-`sync_http` or `async_http` routes depending on `MagicOperatorConfig.execution_mode`.
+no sidecar of any kind fronts it), validates its declared inputs, builds a
+prompt from them, calls the configured LLM provider, and returns the response
+as its single output. Serves either `sync_http` or `async_http` routes
+depending on `MagicOperatorConfig.execution_mode`.
+
+The prompt comes from one of two places, per `config.py`: a `prompt_template`
+fixed at deployment time (static mode), or the value of the declared
+`instruction_input` on the request itself (runtime-instruction mode), which is
+how ap-management's planner drives one deployment through every step no
+catalogued AP covers.
 """
 from typing import Optional
 
@@ -15,7 +21,7 @@ from .config import ASYNC_POLL_PATH, ASYNC_START_PATH, SYNC_EXECUTE_PATH, MagicO
 from .errors import InputValidationFailed
 from .jobs import JobStore
 from .llm.factory import build_llm_provider
-from .prompt import render_prompt
+from .prompt import render_instruction_prompt, render_prompt
 from .validation import validate_inputs
 
 MANIFEST_PATH = "/.well-known/operator.yaml"
@@ -25,14 +31,24 @@ def _build_manifest(cfg: MagicOperatorConfig) -> dict:
     """Derived from the exact same `execution_mode`/path constants the app
     registers its own routes with below -- consistent by construction, no
     separate declaration to drift out of sync."""
+    # Declared to the executor so it never gives up on the call before this
+    # operator gives up on the model -- see `_EXECUTION_TIMEOUT_HEADROOM_SECONDS`.
+    # In async mode it bounds the start call only, which is where this operator
+    # does the model call (see `jobs.py`).
     if cfg.execution_mode == "sync_http":
-        execution = {"mode": "sync", "protocol": "http", "endpoint": SYNC_EXECUTE_PATH}
+        execution = {
+            "mode": "sync",
+            "protocol": "http",
+            "endpoint": SYNC_EXECUTE_PATH,
+            "timeout_seconds": cfg.execution_timeout_seconds,
+        }
     else:
         execution = {
             "mode": "async",
             "protocol": "http",
             "start_endpoint": ASYNC_START_PATH,
             "poll_endpoint": "/jobs/{id}",
+            "timeout_seconds": cfg.execution_timeout_seconds,
         }
     manifest = OperatorManifest.model_validate({
         "manifest_version": cfg.manifest_version,
@@ -41,6 +57,7 @@ def _build_manifest(cfg: MagicOperatorConfig) -> dict:
         "execution": execution,
         "inputs": [i.model_dump() for i in cfg.inputs],
         "outputs": [{"name": cfg.output_name, "type": "string", "required": True}],
+        "additional_inputs": cfg.accepts_additional_inputs,
     })
     return manifest.model_dump(mode="json")
 
@@ -66,9 +83,10 @@ def create_app(config: Optional[MagicOperatorConfig] = None) -> FastAPI:
         return {"status": "ok"}
 
     async def _run(payload: dict) -> dict:
-        resolved = validate_inputs(payload, cfg.inputs)
-        prompt = render_prompt(cfg.prompt_template, resolved)
-        response = await llm.respond(prompt)
+        resolved = validate_inputs(
+            payload, cfg.inputs, allow_additional=cfg.accepts_additional_inputs
+        )
+        response = await llm.respond(_build_prompt(cfg, resolved))
         return {cfg.output_name: response}
 
     if cfg.execution_mode == "sync_http":
@@ -93,6 +111,24 @@ def create_app(config: Optional[MagicOperatorConfig] = None) -> FastAPI:
             return {"status": "done", "result": result}
 
     return app
+
+
+def _build_prompt(cfg: MagicOperatorConfig, resolved: dict) -> str:
+    """Render the prompt for whichever mode the declaration selected.
+
+    In runtime-instruction mode the instruction is *removed* from the resolved
+    inputs before they are rendered as the payload: it is the prompt, not data
+    to be operated on, and repeating it under an `instruction:` label would read
+    to the model as part of the input.
+    """
+    if cfg.instruction_input is None:
+        return render_prompt(cfg.prompt_template, resolved)
+
+    payload = dict(resolved)
+    # `or ""`: a declaration is free to make the instruction optional, and
+    # `None` would otherwise be formatted into the prompt as the text "None".
+    instruction = payload.pop(cfg.instruction_input) or ""
+    return render_instruction_prompt(cfg.prompt_template, instruction, payload)
 
 
 def _validation_error_response(exc: InputValidationFailed):
