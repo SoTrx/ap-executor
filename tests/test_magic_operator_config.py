@@ -148,8 +148,8 @@ def test_sync_http_manifest_self_served(tmp_path):
     assert body["execution"] == {
         "mode": "sync", "protocol": "http", "endpoint": SYNC_EXECUTE_PATH,
         "auth": "none", "timeout_seconds": 30.0}
-    assert body["inputs"] == [{"name": "topic", "type": "string", "required": True, "default": None}]
-    assert body["outputs"] == [{"name": config.output_name, "type": "string", "required": True, "default": None}]
+    assert body["inputs"] == [{"name": "topic", "type": "string", "required": True, "default": None, "dataset": None}]
+    assert body["outputs"] == [{"name": config.output_name, "type": "string", "required": True, "default": None, "dataset": None}]
 
 
 def test_async_http_manifest_self_served(tmp_path):

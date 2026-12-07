@@ -1,11 +1,11 @@
 import re
 from collections.abc import Iterator
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 
 from moma_management.domain.analytical_pattern import AnalyticalPattern
 from moma_management.domain.generated.edges.edge_schema import EdgeLabel
 from moma_management.domain.generated.nodes.node_schema import Node
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 # One segment of a mapping expression: a bracketed dict key ``['name']`` or a
 # list index ``[0]``. Used by ``_parse_path`` to turn a mapping expression into
@@ -14,15 +14,39 @@ from pydantic import BaseModel
 _SEG_RE = re.compile(r"\['([^']+)'\]|\[(\d+)\]")
 
 
+def _unwrap_inputs(values: Any) -> Any:
+    """``{"inputs": {...}}`` becomes ``{...}``; anything else is left as is."""
+    if (isinstance(values, dict) and list(values) == ["inputs"]
+            and isinstance(values["inputs"], dict)):
+        return values["inputs"]
+    return values
+
+
 class ApInstance(BaseModel):
     """An AP *instance*: an AP template plus the runtime values to execute it with.
 
     ``state`` is namespaced by operator node id, mapping each operator's input
     name to its caller-supplied value (or, once executed, its output):
-    ``{node_id: {name: value}}``.
+    ``{node_id: {name: value}}``. ap-management's ``/plan`` writes the same
+    thing as ``{node_id: {"inputs": {name: value}}}``; that shape is accepted
+    too, so a plan can be executed as it comes.
+
+    ``datasets`` are the moma-management ids of the datasets the AP runs
+    against (``/plan``'s ``dataset_ids``). A planned AP does not contain them;
+    operators whose manifest binds an input to a dataset get its connection
+    from here (see ``services/datasets``).
     """
     ap: AnalyticalPattern
     state: Dict[str, Dict[str, Any]] = {}
+    datasets: List[str] = []
+
+    @field_validator("state", mode="before")
+    @classmethod
+    def _accept_plan_state(cls, state: Any) -> Any:
+        """Unwrap ``/plan``'s ``{node_id: {"inputs": {...}}}`` into ``{node_id: {...}}``."""
+        if not isinstance(state, dict):
+            return state
+        return {node_id: _unwrap_inputs(values) for node_id, values in state.items()}
 
     def model_dump(self, **kwargs):
         """Serialize by alias by default.

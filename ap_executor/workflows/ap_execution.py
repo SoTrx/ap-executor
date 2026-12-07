@@ -55,7 +55,8 @@ def ap_execution_workflow(ctx: DaprWorkflowContext, instance: ApInstance):
                 operator_name=op_name,
                 operator_version=(operator.properties or {}).get("version"),
                 operator_labels=operator.labels,
-                inputs=op_inputs
+                inputs=op_inputs,
+                datasets=instance.datasets,
             )
 
             # Start the operator execution...

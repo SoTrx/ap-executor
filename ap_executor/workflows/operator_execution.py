@@ -12,6 +12,13 @@ import httpx
 from dapr.ext.workflow import WorkflowActivityContext
 
 from ap_executor.services.auth import TokenProvider
+from ap_executor.services.datasets import (
+    DatasetCatalog,
+    DatasetError,
+    MomaDatasetCatalog,
+    bind_datasets,
+    requires_dataset,
+)
 from ap_executor.services.executor.errors import OperatorExecutionError
 from ap_executor.services.executor.execution import OperatorInvocationInput
 from ap_executor.services.executor.execution_handle import ExecutionHandle
@@ -49,6 +56,8 @@ async def execute_operator_activity(
         str, str], OperatorExecutionStrategy] = ExecutionStrategyFactory.create,
     token_provider_factory: Callable[[],
                                      Optional[TokenProvider]] = TokenProvider.from_env,
+    dataset_catalog_factory: Callable[
+        [httpx.AsyncClient, Optional[TokenProvider]], DatasetCatalog] = MomaDatasetCatalog.from_env,
 ) -> dict:
     """
     Resolve an operator via Consul, fetch its manifest, and start its invocation.
@@ -60,6 +69,8 @@ async def execute_operator_activity(
         execution_strategy_factory: Factory for an OperatorExecutionStrategy (default: ExecutionStrategyFactory.create)
         token_provider_factory: Factory for a TokenProvider, or None when the executor
             has no OIDC credentials configured (default: TokenProvider.from_env)
+        dataset_catalog_factory: Factory for the DatasetCatalog that dataset-bound
+            inputs are filled from (default: moma-management, from the environment)
     Returns:
         ExecutionHandle as a dict, to be passed back to the orchestrator for polling
     """
@@ -80,9 +91,22 @@ async def execute_operator_activity(
                 "requires a bearer token but the executor has no OIDC credentials configured",
             )
 
+        # Inputs the manifest binds to a dataset get its connection, which the
+        # AP itself does not carry (services/datasets). Done here rather than in
+        # the workflow so the credentials never enter Dapr's workflow history.
+        inputs = inp.inputs
+        if inp.datasets and requires_dataset(resolved.manifest):
+            try:
+                inputs = await bind_datasets(
+                    inputs, resolved.manifest, inp.datasets,
+                    dataset_catalog_factory(http, token_provider),
+                )
+            except DatasetError as e:
+                raise OperatorExecutionError(resolved.manifest.operator, str(e)) from e
+
         # If healthy instance are found, filter the inputs to only those the manifest declares
         # and find the way the operator wants to be invoked (execution mode + protocol)
-        payload = _filter_inputs(inp.inputs, resolved.manifest)
+        payload = _filter_inputs(inputs, resolved.manifest)
         execution_strategy = execution_strategy_factory(
             resolved.manifest.execution.mode,
             resolved.manifest.execution.protocol

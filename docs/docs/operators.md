@@ -10,10 +10,11 @@ For each `Operator` node in the AP graph, in topological order (`ApInstance.iter
 2. **Resolve the operator** — `OperatorResolver.resolve(operator_name, operator_version)` (`services/operator_resolver/operator_resolver.py`):
    - looks up a healthy instance in Consul by service name (`ConsulRegistryClient.resolve_operator`, `services/operator_resolver/registry/consul_registry.py`);
    - fetches that instance's manifest at `GET {base_url}/.well-known/operator.yaml` (`HttpManifestRetriever`, `services/operator_resolver/manifest/http_manifest_retriever.py`).
-3. **Filter inputs to the manifest's declared contract** — `_filter_inputs` (`workflows/operator_execution.py`) drops any resolved input the manifest doesn't declare, fills in declared defaults, and raises `OperatorExecutionError` (`services/executor/errors.py`) if a required input (no default) is still missing. This is the only validation the executor does on inputs before calling the operator.
-4. **Dispatch via the manifest's declared execution mode** — `ExecutionStrategyFactory.create(mode, protocol)` (`services/executor/strategies/factory.py`) picks `HttpSyncExecutionStrategy` or `HttpAsyncPollingExecutionStrategy`, which calls the operator over HTTP.
-5. **Poll until done** (async operators only) — the orchestrator itself owns the polling cadence (`POLL_INTERVAL = 5s`, `workflows/ap_execution.py`), calling the `poll_operator_activity` activity on a Dapr timer until the handle reports `done`. This is intentional: polling from inside the orchestrator (rather than blocking one activity call for the operator's whole duration) means a slow operator never ties up a worker slot, and each poll re-resolves nothing — it just re-checks the same job via the handle it already has.
-6. **Propagate the result** — on completion, the operator's output dict is written into `instance.state[operator_id]`, making it available to any downstream operator resolved later in the same run, and an `OperatorResult` (success or error) is appended to the execution's result list.
+3. **Bind datasets** — if the run names datasets (`ApInstance.datasets`) and the manifest binds an input to one, the executor writes the dataset's connection into that input (see [Dataset-bound inputs](#dataset-bound-inputs)).
+4. **Filter inputs to the manifest's declared contract** — `_filter_inputs` (`workflows/operator_execution.py`) drops any resolved input the manifest doesn't declare, fills in declared defaults, and raises `OperatorExecutionError` (`services/executor/errors.py`) if a required input (no default) is still missing. This is the only validation the executor does on inputs before calling the operator.
+5. **Dispatch via the manifest's declared execution mode** — `ExecutionStrategyFactory.create(mode, protocol)` (`services/executor/strategies/factory.py`) picks `HttpSyncExecutionStrategy` or `HttpAsyncPollingExecutionStrategy`, which calls the operator over HTTP.
+6. **Poll until done** (async operators only) — the orchestrator itself owns the polling cadence (`POLL_INTERVAL = 5s`, `workflows/ap_execution.py`), calling the `poll_operator_activity` activity on a Dapr timer until the handle reports `done`. This is intentional: polling from inside the orchestrator (rather than blocking one activity call for the operator's whole duration) means a slow operator never ties up a worker slot, and each poll re-resolves nothing — it just re-checks the same job via the handle it already has.
+7. **Propagate the result** — on completion, the operator's output dict is written into `instance.state[operator_id]`, making it available to any downstream operator resolved later in the same run, and an `OperatorResult` (success or error) is appended to the execution's result list.
 
 None of this is operator-specific configuration on the executor side — an operator becomes callable purely by satisfying the contract below.
 
@@ -49,6 +50,7 @@ class OperatorIOSpec(BaseModel):
     type: str
     required: bool = True
     default: Optional[Any] = None
+    dataset: Optional[DatasetBinding] = None  # inputs only, see below
 
 class OperatorManifest(BaseModel):
     manifest_version: str
@@ -59,7 +61,40 @@ class OperatorManifest(BaseModel):
     outputs: List[OperatorIOSpec] = []
 ```
 
-`inputs`/`outputs` here describe the operator's own contract (used for input filtering/defaults, see step 3 above); they should match — but are validated independently from — the `inputs`/`outputs` declared on the operator's node in the AP graph itself (used for dataflow wiring between operators, see below).
+`inputs`/`outputs` here describe the operator's own contract (used for input filtering/defaults, see step 4 above); they should match — but are validated independently from — the `inputs`/`outputs` declared on the operator's node in the AP graph itself (used for dataflow wiring between operators, see below).
+
+### Dataset-bound inputs
+
+An operator that reads a database needs its connection, and a planned AP does not carry one: it is only compatible with the datasets it was planned for. The caller names those datasets in the execution request, by their moma-management ids:
+
+```json
+{"ap": {...}, "state": {...}, "datasets": ["1b71777c-ada0-560c-841f-8312e1f7e32d"]}
+```
+
+and the manifest marks the input that takes the connection:
+
+```yaml
+inputs:
+  - name: parameters
+    type: object
+    dataset:
+      format: db_info   # how to render the connection
+      key: db_info      # write it to parameters.db_info; omit to replace the whole input
+```
+
+Before calling the operator, the executor (`services/datasets/`):
+
+1. fetches each dataset from moma-management and reads its `dg:DatabaseConnection` node: host, port and database from `connectionString`, the schema from `schema` (default `public`). Datasets without one are skipped; exactly one must remain.
+2. adds the credentials from its own environment (`DATASET_DB_USERNAME` / `DATASET_DB_PASSWORD`, see [Configuration](configuration.md)). moma holds no secrets.
+3. renders the connection with the named format and writes it into the input. Other keys of an object input are kept; a value the caller sent at that place is replaced.
+
+This happens inside the operator activity, so the credentials never enter Dapr's workflow history. A run without `datasets` is unchanged: the caller's own values are sent.
+
+Formats live in `services/datasets/formats.py`. To support a new operator, add a function from `DatabaseConnection` to the shape it expects and register it in `FORMATS`:
+
+| Format | Shape | Used by |
+|---|---|---|
+| `db_info` | `{db_host, db_port, db_database, db_schema, db_username, db_pass}` | in-dataset-discovery `/text2sql` |
 
 ### Execution modes
 

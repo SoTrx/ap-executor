@@ -13,6 +13,9 @@ All variables have working defaults matching the underlying SDKs' own defaults, 
 | `OIDC_CLIENT_ID` | *(unset)* | The executor's service-account client id — required with `OIDC_TOKEN_URL` |
 | `OIDC_CLIENT_SECRET` | *(unset)* | The executor's client secret — required with `OIDC_TOKEN_URL` |
 | `OIDC_SCOPE` | `datagems` | Scope requested for the client-credentials token |
+| `MOMA_MANAGEMENT_URL` | *(unset)* | moma-management base URL, where dataset-bound inputs read the dataset's connection. Required only for runs with `datasets` that call such an operator. The OIDC token above is sent if configured |
+| `DATASET_DB_USERNAME` | *(unset)* | Database user for dataset-bound inputs — required with `MOMA_MANAGEMENT_URL`. Give it read-only rights: operators may run generated SQL with it |
+| `DATASET_DB_PASSWORD` | *(unset)* | Its password — required with `MOMA_MANAGEMENT_URL` |
 | `DAPR_RUNTIME_HOST` | `localhost` | Dapr sidecar host |
 | `DAPR_GRPC_PORT` | `50001` | Dapr sidecar gRPC port |
 | `DAPR_HTTP_PORT` | `3500` | Dapr sidecar HTTP port |

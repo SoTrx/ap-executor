@@ -30,6 +30,21 @@ curl -X POST http://localhost:5000/api/v1/aps/execute \
 }
 ```
 
+The request body is an AP instance:
+
+| Field | Description |
+|---|---|
+| `ap` | The AP graph (`nodes`, `edges`) |
+| `state` | The caller's input values per operator: `{operator_id: {input: value}}`. ap-management's `/plan` returns `{operator_id: {"inputs": {input: value}}}`, which is accepted as is |
+| `datasets` | Optional. moma-management ids of the datasets the AP runs against, for operators that take a database connection (see [Dataset-bound inputs](operators.md#dataset-bound-inputs)) |
+
+A `/plan` response can therefore be executed directly, adding the datasets it was planned for:
+
+```bash
+jq '{ap, state, datasets: ["<dataset id>"]}' plan.json \
+  | curl -X POST http://localhost:5000/api/v1/aps/execute -H "Content-Type: application/json" -d @-
+```
+
 If the workflow takes longer than `SYNC_EXECUTION_TIMEOUT_SECONDS`, this returns **HTTP 504** with a message pointing you at `GET /aps/execute/async/{instance_id}` instead of blocking further. If the workflow fails outright, it returns **HTTP 500** with the failure detail.
 
 ---
