@@ -66,6 +66,8 @@ services:
       - DAPR_HTTP_PORT=3500
       - DAPR_GRPC_PORT=50001
       - SYNC_EXECUTION_TIMEOUT_SECONDS=30
+      # No OTLP collector in this stack: without this, every span export logs an error.
+      - OTEL_SDK_DISABLED=true
     depends_on:
       e2e-consul:
         condition: service_healthy
@@ -109,6 +111,7 @@ services:
       - MAGIC_OPERATOR_CONFIG_PATH=/config/magic-operator.yaml
       - MAGIC_OPERATOR_LLM_PROVIDER=mock
       - MAGIC_OPERATOR_PORT=8000
+      - OTEL_SDK_DISABLED=true
 
   e2e-consul-agent-a:
     image: hashicorp/consul:2.0.2
@@ -134,6 +137,7 @@ services:
       - MAGIC_OPERATOR_ASYNC_POLL_CYCLES=1
       - MAGIC_OPERATOR_LLM_PROVIDER=mock
       - MAGIC_OPERATOR_PORT=8000
+      - OTEL_SDK_DISABLED=true
 
   e2e-consul-agent-b:
     image: hashicorp/consul:2.0.2
@@ -158,6 +162,7 @@ services:
       - MAGIC_OPERATOR_CONFIG_PATH=/config/magic-operator.yaml
       - MAGIC_OPERATOR_LLM_PROVIDER=mock
       - MAGIC_OPERATOR_PORT=8000
+      - OTEL_SDK_DISABLED=true
 
   e2e-consul-agent-c:
     image: hashicorp/consul:2.0.2
@@ -186,6 +191,7 @@ services:
       - MAGIC_OPERATOR_CONFIG_PATH=/config/magic-operator.yaml
       - MAGIC_OPERATOR_LLM_PROVIDER=mock
       - MAGIC_OPERATOR_PORT=8000
+      - OTEL_SDK_DISABLED=true
 
   e2e-consul-agent-op:
     image: hashicorp/consul:2.0.2
