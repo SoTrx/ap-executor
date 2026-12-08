@@ -27,7 +27,11 @@ services:
       retries: 10
 
   e2e-consul:
-    image: hashicorp/consul:2.0
+    # Pinned to 2.0.2 everywhere in this file. shortcut: 2.0.4 drops the client
+    # agents' RPC connections ("server cannot decode request: i/o deadline
+    # reached"), so a healthy operator's check never syncs and the stack never
+    # becomes ready. Re-test before moving past 2.0.2.
+    image: hashicorp/consul:2.0.2
     # -bind=0.0.0.0 so the Serf/gossip layer is reachable from sibling
     # containers (dev mode otherwise binds it to 127.0.0.1, which the
     # e2e-consul-agent-* client agents can't join).
@@ -107,7 +111,7 @@ services:
       - MAGIC_OPERATOR_PORT=8000
 
   e2e-consul-agent-a:
-    image: hashicorp/consul:2.0
+    image: hashicorp/consul:2.0.2
     command: [ "agent", "-node=magic-echo-a-agent", "-retry-join=e2e-consul", "-client=0.0.0.0", "-config-dir=/consul/config", "-data-dir=/consul/data" ]
     volumes:
       - ./consul-services/magic-echo-a.hcl:/consul/config/service.hcl:ro
@@ -132,7 +136,7 @@ services:
       - MAGIC_OPERATOR_PORT=8000
 
   e2e-consul-agent-b:
-    image: hashicorp/consul:2.0
+    image: hashicorp/consul:2.0.2
     command: [ "agent", "-node=magic-echo-b-agent", "-retry-join=e2e-consul", "-client=0.0.0.0", "-config-dir=/consul/config", "-data-dir=/consul/data" ]
     volumes:
       - ./consul-services/magic-echo-b.hcl:/consul/config/service.hcl:ro
@@ -156,7 +160,7 @@ services:
       - MAGIC_OPERATOR_PORT=8000
 
   e2e-consul-agent-c:
-    image: hashicorp/consul:2.0
+    image: hashicorp/consul:2.0.2
     command: [ "agent", "-node=magic-combine-agent", "-retry-join=e2e-consul", "-client=0.0.0.0", "-config-dir=/consul/config", "-data-dir=/consul/data" ]
     volumes:
       - ./consul-services/magic-combine.hcl:/consul/config/service.hcl:ro
@@ -184,7 +188,7 @@ services:
       - MAGIC_OPERATOR_PORT=8000
 
   e2e-consul-agent-op:
-    image: hashicorp/consul:2.0
+    image: hashicorp/consul:2.0.2
     command: [ "agent", "-node=magic-operator-agent", "-retry-join=e2e-consul", "-client=0.0.0.0", "-config-dir=/consul/config", "-data-dir=/consul/data" ]
     volumes:
       - ./consul-services/magic-operator.hcl:/consul/config/service.hcl:ro
