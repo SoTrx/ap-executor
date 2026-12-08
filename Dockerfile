@@ -27,7 +27,7 @@ FROM builder AS prod
 
 RUN uv sync --frozen
 
-CMD [ "uv", "run", "python", "ap_executor/main.py" ]
+CMD [ "uv", "run", "opentelemetry-instrument", "python", "ap_executor/main.py" ]
 
 # Magic operator image: reference/test operator (validates inputs, calls an
 # LLM through a pluggable provider) used by the e2e test suite. Built with
@@ -37,4 +37,4 @@ FROM builder AS magic-operator
 
 RUN uv sync --frozen --extra llm
 
-CMD [ "uv", "run", "python", "magic_operator/main.py" ]
+CMD [ "uv", "run", "opentelemetry-instrument", "python", "magic_operator/main.py" ]
