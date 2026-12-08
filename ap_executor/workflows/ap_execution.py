@@ -96,6 +96,9 @@ def ap_execution_workflow(ctx: DaprWorkflowContext, instance: ApInstance):
                     execution_mode=handle.execution_mode,
                 )
             )
+            # Downstream operators would only run on a missing or error-shaped input.
+            if not handle.success:
+                break
     except Exception as e:
         operators.append(OperatorResult(
             operator_id=str(operator.id),

@@ -168,6 +168,27 @@ async def test_http_sync_strategy_start_error_raises():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("body", [
+    {"status": "error", "error": "unknown topic"},
+    # in-dataset-discovery's soft failures carry their reason in `message`.
+    {"status": "error", "message": "unknown topic", "sql_query": ""},
+])
+async def test_http_sync_strategy_error_status_in_200_body_is_a_failed_result(body):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=body)
+
+    manifest = OperatorManifest.model_validate(SYNC_MANIFEST_JSON)
+    instance = ServiceInstance(service_id="x", service_name="text-to-sql",
+                               address="10.0.0.4", port=8080)
+    async with _client(handler) as http:
+        handle = await HttpSyncExecutionStrategy().start(http, instance, manifest, {})
+
+    assert handle.done is True
+    assert handle.success is False
+    assert handle.error == "unknown topic"
+
+
+@pytest.mark.asyncio
 async def test_http_async_polling_strategy_start_then_poll_to_completion():
     calls = []
 

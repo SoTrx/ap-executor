@@ -7,6 +7,7 @@ from ap_executor.services.auth import TokenProvider
 from ap_executor.services.executor.errors import OperatorExecutionError
 from ap_executor.services.executor.execution_handle import ExecutionHandle
 from ap_executor.services.executor.strategies._auth_request import authorized_request
+from ap_executor.services.executor.strategies.http_async_polling import TERMINAL_FAILURE
 from ap_executor.services.operator_resolver.manifest import OperatorManifest
 from ap_executor.services.operator_resolver.registry import ServiceInstance
 
@@ -38,7 +39,14 @@ class HttpSyncExecutionStrategy:
             raise OperatorExecutionError(
                 manifest.operator, f"HTTP {resp.status_code}: {resp.text}")
 
-        return ExecutionHandle(done=True, success=True, output=resp.json())
+        body = resp.json()
+        # Same convention as the async strategy: a 2xx whose body reports a failed
+        # status is the operator's answer, not a transport blip, so it is a failed
+        # result rather than an exception (which Dapr would retry).
+        if isinstance(body, dict) and body.get("status") in TERMINAL_FAILURE:
+            return ExecutionHandle(done=True, success=False, output=body,
+                                   error=str(body.get("error") or body.get("message") or body))
+        return ExecutionHandle(done=True, success=True, output=body)
 
     async def poll(
         self,

@@ -14,7 +14,7 @@ _TERMINAL_SUCCESS = {"done", "completed", "success"}
 # "failure" is Celery's spelling, which ap-explanation surfaces verbatim. An
 # unrecognised status is not a slow failure - ap_execution.py polls with no
 # deadline - so an omission here is an infinite loop.
-_TERMINAL_FAILURE = {"error", "failed", "failure"}
+TERMINAL_FAILURE = {"error", "failed", "failure"}
 
 
 class HttpAsyncPollingExecutionStrategy:
@@ -76,7 +76,7 @@ class HttpAsyncPollingExecutionStrategy:
         status = body.get("status")
         if status in _TERMINAL_SUCCESS:
             return handle.model_copy(update={"done": True, "success": True, "output": body.get("result")})
-        if status in _TERMINAL_FAILURE:
+        if status in TERMINAL_FAILURE:
             return handle.model_copy(update={"done": True, "success": False, "error": body.get("error")})
 
         return handle

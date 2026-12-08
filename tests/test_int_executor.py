@@ -208,6 +208,31 @@ async def test_ap_instance_two_operator_chain(operator_apps, patch_activities):
 
 
 @pytest.mark.asyncio
+async def test_operator_reporting_error_in_a_200_stops_the_chain(operator_apps, patch_activities):
+    """A failed operator ends the run: the next one would only work on an error body."""
+    calls = []
+    text_to_sql = operator_apps.sync(
+        TEXT_TO_SQL_MANIFEST, lambda inp: {"status": "error", "message": "no such table"})
+    sql_provenance = operator_apps.sync(
+        SQL_PROVENANCE_MANIFEST, lambda inp: calls.append(inp) or {"provenance": "x"})
+    cluster = _ClusterTransport({
+        "consul": _make_consul_app({"text-to-sql": "text-to-sql", "sql-provenance": "sql-provenance"}),
+        "text-to-sql": text_to_sql,
+        "sql-provenance": sql_provenance,
+    })
+    patch_activities(cluster)
+
+    instance = _load_instance("composed/01_02.json",
+                              {TEXT_TO_SQL_ID: {"nl": "show me all users"}})
+    result = await _drive(ap_execution_workflow(_FakeWorkflowContext(), instance))
+
+    assert result.status == ExecutionStatus.ERROR
+    assert [(op.operator_id, op.status, op.error) for op in result.operators] == [
+        (TEXT_TO_SQL_ID, OperatorStatus.ERROR, "no such table")]
+    assert calls == []
+
+
+@pytest.mark.asyncio
 async def test_ap_instance_async_operator_polls_through_orchestrator(operator_apps, patch_activities):
     """A single async operator is started and polled to completion by the orchestrator."""
     ap_id = "b1000000-0000-4000-8000-000000000001"
