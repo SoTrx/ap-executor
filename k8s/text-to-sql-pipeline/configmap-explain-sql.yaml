@@ -1,0 +1,19 @@
+# magic_operator's own declaration (name/version/execution_mode/output_name/
+# prompt_template/inputs), mounted at MAGIC_OPERATOR_CONFIG_PATH. It builds
+# its self-served manifest (GET /.well-known/operator.yaml) from this file -
+# see https://github.com/SoTrx/ap-executor/blob/master/docs/docs/operators.md
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: magic-explain-sql-declaration
+data:
+  declaration.yaml: |
+    name: Explain SQL
+    version: "1.0.0"
+    execution_mode: sync_http
+    output_name: explanation
+    prompt_template: "Explain in plain English what this SQL query does: {sql}"
+    inputs:
+      - name: sql
+        type: string
+        required: true

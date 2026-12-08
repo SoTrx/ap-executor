@@ -1,0 +1,30 @@
+# magic_operator's declaration for the *generic* magic operator -- the one
+# ap-management's planner emits for a step no catalogued AP covers. Mounted at
+# MAGIC_OPERATOR_CONFIG_PATH, like the per-job declarations in
+# ../text-to-sql-pipeline/, but in runtime-instruction mode:
+#
+#   * no prompt_template -- `instruction_input` names the input carrying the
+#     prompt, which the planner generates per plan and the caller passes as an
+#     instantiation parameter (ApInstance.state[<operator id>]["instruction"]);
+#   * the payload input beside it is deliberately NOT declared. The planner
+#     names it after the upstream output the step consumes, so its name only
+#     exists once a plan does. Setting `instruction_input` makes the served
+#     manifest declare `additional_inputs: true`, which is what tells the
+#     executor to forward it anyway.
+#
+# `name` is load-bearing: the executor slugifies it to resolve the operator in
+# Consul ("Magic Operator" -> "magic-operator"), so the Service in front of
+# these pods must carry `consul.hashicorp.com/service-name: magic-operator`
+# (see docs/docs/operators.md). It must also match ap-management's
+# MAGIC_OPERATOR_NAME, whose default is exactly this string.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: magic-operator-declaration
+data:
+  declaration.yaml: |
+    name: Magic Operator
+    version: "1.0.0"
+    execution_mode: sync_http
+    output_name: response
+    instruction_input: instruction
