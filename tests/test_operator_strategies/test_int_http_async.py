@@ -7,9 +7,8 @@ drives the async strategy through to completion.
 import httpx
 import pytest
 
-from ap_executor.services.executor.strategies import ExecutionStrategyFactory
-from ap_executor.services.operator_resolver.manifest import HttpManifestRetriever
-from ap_executor.services.operator_resolver.registry import ServiceInstance
+from ap_executor.services.executor.strategies import strategy_for
+from ap_executor.services.operator_resolver import ServiceInstance, fetch_manifest
 
 MANIFEST = {
     "manifest_version": "0.1.0",
@@ -39,9 +38,8 @@ async def test_async_operator_polls_to_completion(operator_apps):
     app = operator_apps.async_(MANIFEST, {"rows": 42}, running_polls=1)
 
     async with _client(app) as http:
-        manifest = await HttpManifestRetriever(http).fetch(INSTANCE.base_url)
-        strategy = ExecutionStrategyFactory.create(
-            manifest.execution.mode, manifest.execution.protocol)
+        manifest = await fetch_manifest(http, INSTANCE.base_url)
+        strategy = strategy_for(manifest.execution.mode, manifest.execution.protocol)
 
         handle = await strategy.start(http, INSTANCE, manifest, {"payload": "go"})
         assert manifest.execution.mode == "async"

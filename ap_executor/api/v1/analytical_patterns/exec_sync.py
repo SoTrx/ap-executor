@@ -51,7 +51,7 @@ async def execute_ap_sync(
     except TimeoutError:
         raise HTTPException(
             status.HTTP_504_GATEWAY_TIMEOUT,
-            detail=f"Execution still running; poll GET /api/v1/execute/async/{instance_id}",
+            detail=f"Execution still running; poll GET /api/v1/aps/execute/async/{instance_id}",
         )
 
     if state is None or state.runtime_status != WorkflowStatus.COMPLETED:

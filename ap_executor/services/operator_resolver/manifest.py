@@ -65,9 +65,12 @@ class OperatorExecutionAsyncSpec(BaseModel):
     # which is exactly what a manifest is for.
     id_field: str = "id"
     auth: OperatorAuth = "none"
-    # Timeout for the initial start-the-job POST only; the poll loop has no
-    # deadline (see http_async_polling.py's _TERMINAL_FAILURE comment).
+    # Timeout for the initial start-the-job POST only.
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS
+    # How long the workflow keeps polling before failing the operator with the
+    # last status it saw. Without it, a job that never reaches a known terminal
+    # status would be polled forever.
+    max_duration_seconds: float = 3600.0
 
 
 OperatorExecutionSpec = Annotated[

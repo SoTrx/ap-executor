@@ -5,25 +5,29 @@ from pydantic import BaseModel
 
 
 class ExecutionHandle(BaseModel):
-    """Tracks the in-flight/completed state of a single operator invocation."""
-    # Wether the operator invocation has completed (successfully or not)
+    """Tracks the in-flight/completed state of a single operator invocation.
+
+    It travels between the workflow and its activities, so it carries what the
+    poll activity needs without the manifest: endpoint, mode, protocol, auth.
+    """
+    # Whether the invocation has finished (successfully or not)
     done: bool
-    # Whether the operator invocation completed successfully (if done)
+    # Whether it finished successfully (if done)
     success: bool = False
-    # The operator's output (if done and successful)
+    # The operator's output (if done)
     output: Optional[Dict[str, Any]] = None
-    # The operator's error message (if done and failed)
+    # The error message (if done and failed)
     error: Optional[str] = None
 
-    # The operator's poll endpoint (if the operator is async). Ex: "/poll"
+    # Async operators only: the poll URL, how long the workflow keeps polling,
+    # and the last non-terminal status seen (reported if the wait runs out)
     poll_endpoint: Optional[str] = None
-    # The operator's execution mode (if known, "sync" or "async")
+    max_duration_seconds: Optional[float] = None
+    last_status: Optional[str] = None
+    # The manifest's execution mode ("sync"/"async") and protocol ("http")
     execution_mode: Optional[str] = None
-    # The operator's execution protocol (if known, "http" or "grpc")
     execution_protocol: Optional[str] = None
-    # The operator's declared auth ("none" or "bearer"). Carried here so the
-    # poll activity - which only receives an ExecutionHandle - knows whether to
-    # attach a bearer token, same reason execution_mode/protocol are carried.
+    # The manifest's auth ("none"/"bearer"), for the poll activity
     auth: str = "none"
-    # The operator's service instance (if known"). Ex: "http://localhost:8080"
+    # The instance that served the call, e.g. "10.42.0.7:8000"
     service_instance: Optional[str] = None

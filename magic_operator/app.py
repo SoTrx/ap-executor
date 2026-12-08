@@ -13,11 +13,18 @@ catalogued AP covers.
 from typing import Optional
 
 import yaml
-from ap_executor.services.operator_resolver.manifest.manifest import OperatorManifest
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
-from .config import ASYNC_POLL_PATH, ASYNC_START_PATH, SYNC_EXECUTE_PATH, MagicOperatorConfig, load_config
+from ap_executor.services.operator_resolver import OperatorManifest
+
+from .config import (
+    ASYNC_POLL_PATH,
+    ASYNC_START_PATH,
+    SYNC_EXECUTE_PATH,
+    MagicOperatorConfig,
+    load_config,
+)
 from .errors import InputValidationFailed
 from .jobs import JobStore
 from .llm.factory import build_llm_provider

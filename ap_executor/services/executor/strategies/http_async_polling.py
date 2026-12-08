@@ -4,17 +4,16 @@ from typing import Any, Dict, Optional
 import httpx
 
 from ap_executor.services.auth import TokenProvider
-from ap_executor.services.executor.errors import OperatorExecutionError
 from ap_executor.services.executor.execution_handle import ExecutionHandle
 from ap_executor.services.executor.strategies._auth_request import authorized_request
-from ap_executor.services.operator_resolver.manifest import OperatorManifest
-from ap_executor.services.operator_resolver.registry import ServiceInstance
-
-_TERMINAL_SUCCESS = {"done", "completed", "success"}
-# "failure" is Celery's spelling, which ap-explanation surfaces verbatim. An
-# unrecognised status is not a slow failure - ap_execution.py polls with no
-# deadline - so an omission here is an infinite loop.
-TERMINAL_FAILURE = {"error", "failed", "failure"}
+from ap_executor.services.executor.strategies.strategy import (
+    TERMINAL_FAILURE,
+    TERMINAL_SUCCESS,
+    failed,
+    json_object,
+    status_of,
+)
+from ap_executor.services.operator_resolver import OperatorManifest, ServiceInstance
 
 
 class HttpAsyncPollingExecutionStrategy:
@@ -39,20 +38,17 @@ class HttpAsyncPollingExecutionStrategy:
             json=inputs,
             timeout=spec.timeout_seconds,
         )
-        if resp.is_error:
-            raise OperatorExecutionError(
-                manifest.operator, f"HTTP {resp.status_code}: {resp.text}")
-
-        body = resp.json()
+        body = json_object(manifest.operator, resp)
+        if isinstance(body, ExecutionHandle):
+            return body
         if spec.id_field not in body:
-            raise OperatorExecutionError(
-                manifest.operator,
-                f"start response has no '{spec.id_field}' field (got: {sorted(body)})",
-            )
+            return failed(f"the start response has no '{spec.id_field}' field (got: {sorted(body)})")
         job_id = body[spec.id_field]
         poll_endpoint = f"{instance.base_url}{spec.poll_endpoint.format(id=job_id)}"
 
-        return ExecutionHandle(done=False, poll_endpoint=poll_endpoint, auth=spec.auth)
+        return ExecutionHandle(
+            done=False, poll_endpoint=poll_endpoint, auth=spec.auth,
+            max_duration_seconds=spec.max_duration_seconds)
 
     async def poll(
         self,
@@ -70,13 +66,21 @@ class HttpAsyncPollingExecutionStrategy:
             token_provider=token_provider,
             timeout=10.0,
         )
-        resp.raise_for_status()
-        body = resp.json()
+        body = json_object(f"poll {handle.poll_endpoint}", resp)
+        if isinstance(body, ExecutionHandle):
+            return handle.model_copy(update=body.model_dump(include={"done", "success", "error"}))
 
-        status = body.get("status")
-        if status in _TERMINAL_SUCCESS:
-            return handle.model_copy(update={"done": True, "success": True, "output": body.get("result")})
+        status = status_of(body)
+        if status in TERMINAL_SUCCESS:
+            result = body.get("result")
+            if not isinstance(result, dict):
+                return handle.model_copy(update={
+                    "done": True, "error": f"'result' must be a JSON object, got {type(result).__name__}"})
+            return handle.model_copy(update={"done": True, "success": True, "output": result})
         if status in TERMINAL_FAILURE:
-            return handle.model_copy(update={"done": True, "success": False, "error": body.get("error")})
-
-        return handle
+            return handle.model_copy(update={
+                "done": True, "success": False,
+                "error": str(body.get("error") or body.get("message") or body)})
+        # Still running; the workflow ends the wait at max_duration_seconds and
+        # reports the last status it saw, so an unknown word is visible.
+        return handle.model_copy(update={"last_status": status})

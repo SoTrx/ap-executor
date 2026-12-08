@@ -1,7 +1,7 @@
 """Fill an operator's dataset-bound inputs from the dataset the AP runs against."""
 from typing import Any, Dict, List
 
-from ap_executor.services.operator_resolver.manifest import OperatorManifest
+from ap_executor.services.operator_resolver import OperatorManifest
 
 from .catalog import DatabaseConnection, DatasetCatalog, DatasetError
 from .formats import FORMATS

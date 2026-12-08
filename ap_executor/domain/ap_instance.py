@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Tuple
 from moma_management.domain.analytical_pattern import AnalyticalPattern
 from moma_management.domain.generated.edges.edge_schema import EdgeLabel
 from moma_management.domain.generated.nodes.node_schema import Node
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 # One segment of a mapping expression: a bracketed dict key ``['name']`` or a
 # list index ``[0]``. Used by ``_parse_path`` to turn a mapping expression into
@@ -57,6 +57,13 @@ class ApInstance(BaseModel):
             return state
         return {node_id: _unwrap_inputs(values) for node_id, values in state.items()}
 
+    @model_validator(mode="after")
+    def _operators_can_be_ordered(self) -> "ApInstance":
+        """Reject an AP whose ``follows`` edges loop, before anything is scheduled."""
+        for _ in self.iter_operators():
+            pass
+        return self
+
     def model_dump(self, **kwargs):
         """Serialize by alias by default.
 
@@ -76,15 +83,17 @@ class ApInstance(BaseModel):
         Operators connected via ``follows`` edges are ordered such that
         predecessors are executed first. Operators without ordering constraints
         are appended in node-list order.
+
+        Raises:
+            ValueError: if ``follows`` edges form a loop. Kahn's algorithm never
+                reaches the operators in it, which would otherwise be skipped
+                silently and leave a run that "succeeds" without running them.
         """
         OPERATOR_LABELS = {"Operator"}
         operator_nodes = [
             n for n in self.ap.nodes
             if OPERATOR_LABELS & set(n.labels)
         ]
-
-        if not operator_nodes:
-            return []
 
         # Build adjacency from "follows" edges (from_ follows to_ => to_ first)
         id_to_node = {n.id: n for n in operator_nodes}
@@ -100,17 +109,22 @@ class ApInstance(BaseModel):
 
         # Kahn's algorithm (operator with the least dependency is executed first)
         queue = [nid for nid, deg in in_degree.items() if deg == 0]
-        seen = set()
+        ordered = 0
 
         while queue:
             nid = queue.pop(0)
-            seen.add(nid)
+            ordered += 1
             yield id_to_node[nid]
 
             for neighbour in adj[nid]:
                 in_degree[neighbour] -= 1
                 if in_degree[neighbour] == 0:
                     queue.append(neighbour)
+
+        if ordered < len(operator_nodes):
+            looping = [(n.properties or {}).get("name", str(n.id))
+                       for n in operator_nodes if in_degree[n.id] > 0]
+            raise ValueError(f"operators {looping} cannot be ordered: a loop in the 'follows' edges blocks them")
 
     def resolve_operator_input_values(self, operator_id: str) -> Dict[str, Any]:
         """

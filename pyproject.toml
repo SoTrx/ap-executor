@@ -23,27 +23,15 @@ dependencies = [
     "uvicorn>=0.41.0",
     "moma-domain>=2.9.0",
     "pyyaml>=6.0",
+    # Traces for what this service does: FastAPI routes, httpx calls to Consul
+    # and operators, Dapr's gRPC, and trace ids in logs. Run under
+    # `opentelemetry-instrument`; endpoint and service name come from OTEL_* env.
     "opentelemetry-distro>=0.65b0",
     "opentelemetry-exporter-otlp>=1.44.0",
-    "opentelemetry-instrumentation-asyncio==0.65b0",
-    "opentelemetry-instrumentation-dbapi==0.65b0",
-    "opentelemetry-instrumentation-exceptions==0.65b0",
     "opentelemetry-instrumentation-logging==0.65b0",
-    "opentelemetry-instrumentation-sqlite3==0.65b0",
-    "opentelemetry-instrumentation-threading==0.65b0",
-    "opentelemetry-instrumentation-urllib==0.65b0",
-    "opentelemetry-instrumentation-wsgi==0.65b0",
-    "opentelemetry-instrumentation-aiohttp-client==0.65b0",
-    "opentelemetry-instrumentation-aiohttp-server==0.65b0",
-    "opentelemetry-instrumentation-click==0.65b0",
     "opentelemetry-instrumentation-fastapi==0.65b0",
     "opentelemetry-instrumentation-grpc==0.65b0",
     "opentelemetry-instrumentation-httpx==0.65b0",
-    "opentelemetry-instrumentation-jinja2==0.65b0",
-    "opentelemetry-instrumentation-requests==0.65b0",
-    "opentelemetry-instrumentation-starlette==0.65b0",
-    "opentelemetry-instrumentation-tortoiseorm==0.65b0",
-    "opentelemetry-instrumentation-urllib3==0.65b0",
     "structlog>=26.1.0",
 ]
 

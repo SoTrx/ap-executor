@@ -7,32 +7,31 @@ An **operator** is an independently-deployed microservice. The AP Executor never
 For each `Operator` node in the AP graph, in topological order (`ApInstance.iter_operators()`, `domain/ap_instance.py`), the workflow orchestrator (`workflows/ap_execution.py::ap_execution_workflow`) does the following, entirely inside the Dapr activity `execute_operator_activity` (`workflows/operator_execution.py`) so the orchestrator itself stays I/O-free:
 
 1. **Resolve inputs** — `instance.resolve_operator_input_values(operator_id)` merges the caller-supplied parameters for this operator with any values wired in from upstream operators via the graph's `input`/`output` edges (see [Wiring into an AP graph](#3-wiring-into-an-ap-graph)).
-2. **Resolve the operator** — `OperatorResolver.resolve(operator_name, operator_version)` (`services/operator_resolver/operator_resolver.py`):
-   - looks up a healthy instance in Consul by service name (`ConsulRegistryClient.resolve_operator`, `services/operator_resolver/registry/consul_registry.py`);
-   - fetches that instance's manifest at `GET {base_url}/.well-known/operator.yaml` (`HttpManifestRetriever`, `services/operator_resolver/manifest/http_manifest_retriever.py`).
+2. **Resolve the operator** — `OperatorResolver.resolve(operator_name, operator_version)` (`services/operator_resolver/resolver.py`):
+   - looks up a healthy instance in Consul by service name (`OperatorResolver.find_instance`);
+   - fetches that instance's manifest at `GET {base_url}/.well-known/operator.yaml` (`fetch_manifest`, same file).
 3. **Bind datasets** — if the run names datasets (`ApInstance.datasets`) and the manifest binds an input to one, the executor writes the dataset's connection into that input (see [Dataset-bound inputs](#dataset-bound-inputs)).
-4. **Filter inputs to the manifest's declared contract** — `_filter_inputs` (`workflows/operator_execution.py`) drops any resolved input the manifest doesn't declare, fills in declared defaults, and raises `OperatorExecutionError` (`services/executor/errors.py`) if a required input (no default) is still missing. This is the only validation the executor does on inputs before calling the operator. An operator whose manifest sets `additional_inputs: true` additionally receives the undeclared ones (see below).
-5. **Dispatch via the manifest's declared execution mode** — `ExecutionStrategyFactory.create(mode, protocol)` (`services/executor/strategies/factory.py`) picks `HttpSyncExecutionStrategy` or `HttpAsyncPollingExecutionStrategy`, which calls the operator over HTTP.
-6. **Poll until done** (async operators only) — the orchestrator itself owns the polling cadence (`POLL_INTERVAL = 5s`, `workflows/ap_execution.py`), calling the `poll_operator_activity` activity on a Dapr timer until the handle reports `done`. This is intentional: polling from inside the orchestrator (rather than blocking one activity call for the operator's whole duration) means a slow operator never ties up a worker slot, and each poll re-resolves nothing — it just re-checks the same job via the handle it already has.
+4. **Filter inputs to the manifest's declared contract** — `_filter_inputs` (`workflows/operator_execution.py`) drops any resolved input the manifest doesn't declare, and fills in declared defaults. If a required input (no default) is still missing, the operator fails at once with `missing required input(s): ...` and is not called. This is the only validation the executor does on inputs before calling the operator. An operator whose manifest sets `additional_inputs: true` additionally receives the undeclared ones (see below).
+5. **Dispatch via the manifest's declared execution mode** — `strategy_for(mode, protocol)` (`services/executor/strategies/__init__.py`) picks `HttpSyncExecutionStrategy` or `HttpAsyncPollingExecutionStrategy`, which calls the operator over HTTP.
+6. **Poll until done** (async operators only) — the orchestrator itself owns the polling cadence (`POLL_INTERVAL = 5s`, `workflows/ap_execution.py`), calling the `poll_operator_activity` activity on a Dapr timer until the handle reports `done`, or until the manifest's `max_duration_seconds` runs out. This is intentional: polling from inside the orchestrator (rather than blocking one activity call for the operator's whole duration) means a slow operator never ties up a worker slot, and each poll re-resolves nothing — it just re-checks the same job via the handle it already has.
 7. **Propagate the result** — on completion, the operator's output dict is written into `instance.state[operator_id]`, making it available to any downstream operator resolved later in the same run, and an `OperatorResult` (success or error) is appended to the execution's result list. A failed operator ends the run: the ones after it would only get a missing or error-shaped input.
 
 None of this is operator-specific configuration on the executor side — an operator becomes callable purely by satisfying the contract below.
 
 ## 1. Register the service instance in Consul
 
-The executor only **reads** Consul (`ConsulRegistryClient`, `services/operator_resolver/registry/consul_registry.py`) — every operator implementation is expected to **self-register** (e.g. via its own sidecar or startup hook) as a Consul service that passes its health check.
+The executor only **reads** Consul (`OperatorResolver`, `services/operator_resolver/resolver.py`) — every operator implementation is expected to **self-register** (e.g. via its own sidecar or startup hook) as a Consul service that passes its health check.
 
-The service name Consul is queried under is derived from the AP graph's `Operator` node `properties.name` (e.g. `"Text to SQL"`), slugified by `OperatorRegistry.normalize_op_name`:
+The service name Consul is queried under is derived from the AP graph's `Operator` node `properties.name` (e.g. `"Text to SQL"`), slugified by `consul_service_name`:
 
 ```python
-_SLUG_RE = re.compile(r"[^a-z0-9]+")
-_SLUG_RE.sub("-", name.strip().lower()).strip("-")
+re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
 # "Text to SQL" -> "text-to-sql"
 ```
 
 So an operator whose AP node is named `"Text to SQL"` must register in Consul as service `text-to-sql`. This is the load-bearing name — the manifest's own `operator` field (see below) is descriptive only (used in error messages), it is **not** looked up.
 
-If the AP graph pins a `version` on the operator node, resolution filters Consul results with `Service.Meta.version == "<version>"` — so register that version in the instance's `Service.Meta`. Without a pinned version, the resolver picks at random among all healthy instances for that service name (no "latest wins" logic).
+If the AP graph pins a `version` on the operator node, resolution filters Consul results with `Service.Meta.version == "<version>"` — so register that version in the instance's `Service.Meta`. The version may only hold letters, digits and `_ . + -`. When nothing matches, the error names the Consul service it queried and says whether healthy instances exist without that version. Without a pinned version, the resolver picks at random among all healthy instances for that service name (no "latest wins" logic).
 
 ## 2. Serve the manifest
 
@@ -42,7 +41,7 @@ Every operator instance must serve its manifest at:
 GET {base_url}/.well-known/operator.yaml
 ```
 
-returning YAML matching `OperatorManifest` (`services/operator_resolver/manifest/manifest.py`):
+returning YAML matching `OperatorManifest` (`services/operator_resolver/manifest.py`):
 
 ```python
 class OperatorIOSpec(BaseModel):
@@ -120,7 +119,18 @@ Two things stay unchanged when it is set:
 {"mode": "sync", "protocol": "http", "endpoint": "/execute"}
 ```
 
-The executor does `POST {base_url}{endpoint}` with the filtered inputs as the JSON body. A non-2xx response fails the operator (`OperatorExecutionError`); a 2xx response's JSON body **is** the operator's output dict.
+The executor does `POST {base_url}{endpoint}` with the filtered inputs as the JSON body. A 2xx response's JSON object **is** the operator's output, with one exception: if it carries a `status` from the failure list below (`error`, `failed`, `failure`), the operator failed, and its `error` (or `message`) becomes the error.
+
+### Errors and retries (both modes)
+
+| The operator answers | The executor |
+|---|---|
+| 5xx, 408, 429, or the connection drops | raises, so Dapr retries the activity (3 attempts) |
+| any other 4xx | fails the operator at once with `HTTP <code>: <body>`; a retry would get the same answer |
+| a body that is not JSON, or JSON that is not an object (a list, a string) | fails the operator at once, saying what it got |
+| a failed `status` | fails the operator at once with its `error` (or `message`) |
+
+Statuses are compared case-insensitively: `SUCCESS` and `success` mean the same.
 
 An optional `timeout_seconds` (float, default `30.0`) sets the per-call HTTP timeout for that `POST`. Leave it unset and the behaviour is identical to before the field existed; raise it for operators whose response time is legitimately long and outside their control — e.g. an LLM-backed operator where the model call dominates latency regardless of how simple the request is.
 
@@ -135,17 +145,20 @@ An optional `timeout_seconds` (float, default `30.0`) sets the per-call HTTP tim
 }
 ```
 
-- `POST {base_url}{start_endpoint}` with the filtered inputs; the response body must be JSON with an `"id"` field (the job id). An optional `timeout_seconds` (float, default `30.0`) bounds this start call only — the poll loop has no deadline.
+- `POST {base_url}{start_endpoint}` with the filtered inputs; the response body must be a JSON object carrying the job id, in `"id"` by default or in the field named by `id_field` (e.g. `id_field: task_id`). Without it the operator fails at once. An optional `timeout_seconds` (float, default `30.0`) bounds this start call only.
+- `max_duration_seconds` (float, default `3600`) bounds the whole poll loop. When it runs out the operator fails with `no terminal status after <N>s (last status: '<status>')`, so a status word the executor does not know shows up in the error instead of polling forever.
 - The executor then polls `GET {base_url}{poll_endpoint.format(id=job_id)}` (i.e. `poll_endpoint` must contain a literal `{id}` placeholder) on its own `POLL_INTERVAL` cadence, not the operator's.
 - Each poll response is JSON with a `"status"` field:
 
   | `status` | Meaning | Also read from the response |
   |---|---|---|
-  | `done`, `completed`, `success` | terminal success | `"result"` → becomes the operator's output dict |
-  | `error`, `failed` | terminal failure | `"error"` → becomes the operator result's error message |
-  | anything else (e.g. `"running"`, `"pending"`) | still running | *(ignored, polled again after `POLL_INTERVAL`)* |
+  | `done`, `completed`, `success` | terminal success | `"result"` → becomes the operator's output; it must be a JSON object |
+  | `error`, `failed`, `failure` | terminal failure | `"error"` (or `"message"`) → becomes the operator result's error message |
+  | anything else (e.g. `"running"`, `"pending"`) | still running | *(polled again after `POLL_INTERVAL`, until `max_duration_seconds`)* |
 
-Currently only `protocol: "http"` is supported for either mode (`ExecutionStrategyFactory.create` raises `UnsupportedOperatorError`, `services/operator_resolver/errors.py`, for anything else) — this is where a new protocol/strategy pair would be registered if one is ever needed.
+  Status words are compared lower-cased. `failure` is Celery's spelling.
+
+Currently only `protocol: "http"` is supported for either mode; the manifest schema rejects anything else. A new protocol would mean a new strategy class and one more entry in `STRATEGIES` (`services/executor/strategies/__init__.py`).
 
 ## 3. Wiring into an AP graph
 
@@ -169,7 +182,7 @@ An operator is referenced from an AP graph as a node:
 - `properties.version`, if present, pins the Consul lookup to that `Service.Meta.version`.
 - `properties.inputs`/`outputs` describe the operator's contract at the graph level, for documentation and for the dataflow edges below to reference by name.
 
-It must be connected to the AP root node by a `consist_of` edge, and — for a multi-operator AP — ordered relative to other operators with `follows` edges, and wired to its data sources with `input`/`output` edges:
+It must be connected to the AP root node by a `consist_of` edge, and — for a multi-operator AP — ordered relative to other operators with `follows` edges (an AP whose `follows` edges form a loop is rejected with a 422), and wired to its data sources with `input`/`output` edges:
 
 ```json
 {"from": "<ap-id>", "to": "<operator-id>", "labels": ["consist_of"]},
@@ -187,13 +200,13 @@ There is no sidecar or registration library shipped from this repo — an operat
 
 **On Kubernetes (production target)**: an operator is a plain Deployment + Service — no sidecar container, no service-mesh injection needed. Registration is handled by **consul-k8s Service Sync** (`syncCatalog` in the Consul Helm chart), a cluster-level prerequisite enabled once by whoever installs Consul-on-Kubernetes, not per-operator app code. Service Sync mirrors ordinary Kubernetes Services into Consul's catalog automatically (each pod endpoint becomes a Consul service instance), which is the sanctioned mechanism for exactly this "plain Service, no mesh" case — see [HashiCorp's Service Sync docs](https://developer.hashicorp.com/consul/docs/register/service/k8s/service-sync). (Consul's Kubernetes `Registration` CRD is a different, narrower mechanism for genuinely *external*, non-Kubernetes nodes — not applicable to in-cluster operator pods.) The operator's `GET /health` should be wired to its container's readiness probe so Kubernetes' own health signal flows through to Consul.
 
-This was verified against a real cluster (`kind` + the `hashicorp/consul` Helm chart, `syncCatalog.enabled=true`, `connectInject.enabled=false`) — see `k8s/example/` for the exact, working manifests. Three things turned out to matter in practice that weren't obvious from the documentation alone:
+This was verified against a real cluster (`kind` + the `hashicorp/consul` Helm chart, `syncCatalog.enabled=true`, `connectInject.enabled=false`). `k8s/` holds the operator ConfigMaps used on the GRICAD cluster. Three things turned out to matter in practice that weren't obvious from the documentation alone:
 
-- **The `consul.hashicorp.com/service-name` annotation on the Service is required, not optional.** Without it, Service Sync registers the service as `<name>-<namespace>` (e.g. `magic-echo-a-default`) rather than the plain name — controlled by the chart's `syncCatalog.addK8SNamespaceSuffix`, which defaults to `true`. Since the AP graph node's slugified `properties.name` must match the Consul service name exactly, every operator's Service needs this annotation set to its intended slug (see `k8s/example/service.yaml`).
+- **The `consul.hashicorp.com/service-name` annotation on the Service is required, not optional.** Without it, Service Sync registers the service as `<name>-<namespace>` (e.g. `magic-echo-a-default`) rather than the plain name — controlled by the chart's `syncCatalog.addK8SNamespaceSuffix`, which defaults to `true`. Since the AP graph node's slugified `properties.name` must match the Consul service name exactly, every operator's Service needs this annotation set to its intended slug.
 - **Health status is a single synthetic "Kubernetes Readiness Check"**, not a Consul-executed HTTP check — Service Sync just reflects the Pod's own `Ready` condition into Consul as one check. This confirms the readiness-probe wiring above is sufficient and is the *only* health signal that reaches Consul this way (there's no separate `interval`/`timeout`/`deregister_critical_service_after` to configure, unlike the Compose Consul-agent path).
-- **Service Sync cannot set custom `Service.Meta` fields (no `version`, no arbitrary metadata).** Its `Meta` is fixed, auto-generated Kubernetes bookkeeping (`external-k8s-ns`, `external-k8s-ref-name`, etc.) — there is no Helm value or annotation to inject a `version` key. This means **AP graph nodes with a pinned `properties.version` will not resolve correctly against a Service-Sync-registered Kubernetes operator** — `ConsulRegistryClient`'s `Service.Meta.version == "<version>"` filter matches nothing, since the field is simply absent, and the operator would appear unresolvable rather than resolved-to-the-wrong-version. Version pinning on Kubernetes needs a different mechanism (e.g. deploying distinct Consul service names per version and picking one via the AP graph node's `properties.name` instead of `properties.version`) — there's no drop-in equivalent to the Compose path's free-form `Meta` today.
+- **Service Sync cannot set custom `Service.Meta` fields (no `version`, no arbitrary metadata).** Its `Meta` is fixed, auto-generated Kubernetes bookkeeping (`external-k8s-ns`, `external-k8s-ref-name`, etc.) — there is no Helm value or annotation to inject a `version` key. This means **AP graph nodes with a pinned `properties.version` will not resolve correctly against a Service-Sync-registered Kubernetes operator** — the resolver's `Service.Meta.version == "<version>"` filter matches nothing, since the field is simply absent, and the operator would appear unresolvable rather than resolved-to-the-wrong-version. Version pinning on Kubernetes needs a different mechanism (e.g. deploying distinct Consul service names per version and picking one via the AP graph node's `properties.name` instead of `properties.version`) — there's no drop-in equivalent to the Compose path's free-form `Meta` today.
 
-**On Docker Compose (local/debug/e2e only)**: run a plain Consul client agent (the official `hashicorp/consul` image, `agent -client`, joined to the Consul server via `-retry-join`) alongside each operator, with a mounted service-definition file declaring its name, address:port, and an HTTP health check — the agent registers and health-checks purely from that file, no custom code. See `e2e/consul-services/*.hcl` and `e2e/docker-compose.yml` for a complete working example with three operators.
+**On Docker Compose (local/debug/e2e only)**: run a plain Consul client agent (the official `hashicorp/consul` image, `agent -client`, joined to the Consul server via `-retry-join`) alongside each operator, with a mounted service-definition file declaring its name, address:port, and an HTTP health check — the agent registers and health-checks purely from that file, no custom code. See `e2e/consul-services/*.hcl` and `e2e/docker-compose.yml` for a complete working example with four operators.
 
 ## Minimal reference implementation
 
@@ -275,7 +288,8 @@ It's used by the CI end-to-end test suite (`tests/e2e/`, `e2e/docker-compose.yml
 - [ ] If — and only if — the operator is generic and its input names are chosen per AP rather than at deployment time, the manifest sets `additional_inputs: true`.
 - [ ] `execution.timeout_seconds` is raised above the default `30.0` if the operator's own work (an LLM call, say) can legitimately outlast it.
 - [ ] `execution.mode`/`protocol` is `sync`/`http` or `async`/`http` (the only two currently supported).
-- [ ] Sync: `execution.endpoint` returns the output dict directly on 2xx.
-- [ ] Async: `execution.start_endpoint` returns `{"id": ...}`; `execution.poll_endpoint` contains a literal `{id}` placeholder and returns `{"status": ..., "result": ...}` / `{"status": ..., "error": ...}` using the status vocabulary above.
+- [ ] Sync: `execution.endpoint` returns the output as a JSON object on 2xx, and reports a soft failure with `{"status": "error", "error": ...}` rather than a 2xx that looks like output.
+- [ ] Errors a retry cannot fix (bad input) answer 4xx; transient ones answer 5xx, or 429 when rate-limited.
+- [ ] Async: `execution.start_endpoint` returns `{"id": ...}` (or sets `id_field`); `execution.poll_endpoint` contains a literal `{id}` placeholder and returns `{"status": ..., "result": {...}}` / `{"status": ..., "error": ...}` using the status vocabulary above; `max_duration_seconds` covers the longest job.
 - [ ] The AP graph's `Operator` node declares matching `inputs`/`outputs` and is wired in with `consist_of`/`follows`/`input`/`output` edges as needed.
 - [ ] The operator serves `GET /health` returning 2xx, wired to whatever health check Consul (or Kubernetes' readiness probe, feeding Service Sync) is configured to use.

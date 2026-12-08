@@ -1,4 +1,7 @@
 """Unit tests for operator ordering (ApInstance) and orchestrator status aggregation."""
+import pytest
+from pydantic import ValidationError
+
 from ap_executor.domain.ap_instance import ApInstance
 from ap_executor.services.executor.execution import (
     ExecutionStatus,
@@ -54,6 +57,16 @@ def test_iter_execution_order_no_operators():
     }
     instance = _instance(ap)
     assert list(instance.iter_operators()) == []
+
+
+def test_follows_loop_is_rejected_at_validation():
+    """A loop would silently skip its operators; the AP is refused instead (a 422 at the API)."""
+    looping = {**SAMPLE_AP_WITH_ORDER, "edges": [
+        *SAMPLE_AP_WITH_ORDER["edges"],
+        {"from": OP_ANNOTATE_ID, "to": OP_QUERY_ID, "labels": ["follows"]},
+    ]}
+    with pytest.raises(ValidationError, match="a loop in the 'follows' edges"):
+        _instance(looping)
 
 
 def _result(node_id: str, status: OperatorStatus, **kwargs) -> OperatorResult:

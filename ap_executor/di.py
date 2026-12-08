@@ -4,11 +4,8 @@ from contextlib import asynccontextmanager
 from dapr.ext.workflow.aio import DaprWorkflowClient
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
-from httpx import AsyncClient
 
 import ap_executor.workflows  # noqa: F401 - registers the workflow + activities onto `wfr`
-from ap_executor.services.operator_resolver import OperatorResolver
-from ap_executor.services.operator_resolver.factory import default_operator_resolver
 from ap_executor.workflows.runtime import wfr
 
 from .logger import configure_logging
@@ -38,8 +35,3 @@ def get_workflow_client(request: Request) -> DaprWorkflowClient:
     """FastAPI dependency providing the shared Dapr workflow client."""
     return request.app.state.workflow_client
 
-
-def get_operator_resolver() -> OperatorResolver:
-    """FastAPI dependency providing the shared operator resolver."""
-    with AsyncClient() as http:
-        return default_operator_resolver(http)

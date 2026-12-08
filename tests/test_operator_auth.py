@@ -9,13 +9,11 @@ import httpx
 import pytest
 
 from ap_executor.services.auth import TokenProvider
-from ap_executor.services.executor.errors import OperatorExecutionError
 from ap_executor.services.executor.execution import OperatorInvocationInput
 from ap_executor.services.executor.strategies.http_async_polling import (
     HttpAsyncPollingExecutionStrategy,
 )
-from ap_executor.services.operator_resolver.manifest import OperatorManifest
-from ap_executor.services.operator_resolver.registry import ServiceInstance
+from ap_executor.services.operator_resolver import OperatorManifest, ServiceInstance
 from ap_executor.workflows.operator_execution import execute_operator_activity
 
 ASYNC_MANIFEST = {
@@ -123,8 +121,10 @@ async def test_operator_401_triggers_one_refresh_then_fails():
     provider = _StubProvider("tok-abc")
     strategy = HttpAsyncPollingExecutionStrategy()
     async with _client(handler) as http:
-        with pytest.raises(OperatorExecutionError):
-            await strategy.start(http, INSTANCE, manifest, {}, token_provider=provider)
+        handle = await strategy.start(http, INSTANCE, manifest, {}, token_provider=provider)
+
+    assert handle.done is True and handle.success is False   # a 4xx is not retried
+    assert handle.error == "HTTP 401: unauthorized"
 
     assert provider.calls == [False, True]   # one normal fetch, exactly one forced refresh
     assert len(attempts) == 2                # one retry, then give up
@@ -200,23 +200,41 @@ class _FakeResolver:
         return self._resolved
 
 
-@pytest.mark.asyncio
-async def test_bearer_without_credentials_fails_fast_as_operator_error():
-    """auth: bearer + no configured OIDC creds -> a named operator error, not a 401."""
-    real_execute = execute_operator_activity.__wrapped__
-    resolved = _FakeResolved(_bearer_manifest(), INSTANCE)
+async def _run_activity(manifest: OperatorManifest, inputs: dict) -> dict:
+    """The real execute activity, with a resolver that returns ``manifest`` and
+    an operator that must never be called."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("the operator must not be called")
+
     inp = OperatorInvocationInput(
-        operator_id="x", operator_name="Secure Async Op",
-        operator_labels=["Operator"], inputs={},
+        operator_id="x", operator_name=manifest.operator,
+        operator_labels=["Operator"], inputs=inputs,
+    )
+    return await execute_operator_activity.__wrapped__(
+        None, inp,
+        http_client_factory=lambda: _client(handler),
+        operator_resolver_factory=lambda http: _FakeResolver(_FakeResolved(manifest, INSTANCE)),
+        token_provider_factory=lambda: None,
     )
 
-    with pytest.raises(OperatorExecutionError) as exc:
-        await real_execute(
-            None, inp,
-            http_client_factory=lambda: _client(
-                lambda r: httpx.Response(200, json={"id": "never"})),
-            operator_resolver_factory=lambda http: _FakeResolver(resolved),
-            token_provider_factory=lambda: None,
-        )
-    assert "Secure Async Op" in str(exc.value)
-    assert "OIDC credentials" in str(exc.value)
+
+@pytest.mark.asyncio
+async def test_bearer_without_credentials_fails_at_once():
+    """auth: bearer + no configured OIDC creds -> a failed result naming the cause, not a 401."""
+    handle = await _run_activity(_bearer_manifest(), {})
+
+    assert handle["done"] is True and handle["success"] is False
+    assert "OIDC credentials" in handle["error"]
+    assert handle["service_instance"] == "10.0.0.9:8080"
+
+
+@pytest.mark.asyncio
+async def test_missing_required_input_fails_at_once():
+    manifest = OperatorManifest.model_validate({
+        **ASYNC_MANIFEST,
+        "inputs": [{"name": "nl", "type": "string", "required": True, "default": None}],
+    })
+    handle = await _run_activity(manifest, {"other": 1})
+
+    assert handle["done"] is True and handle["success"] is False
+    assert handle["error"] == "missing required input(s): nl"

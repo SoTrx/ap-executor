@@ -4,20 +4,18 @@ import pytest
 import yaml
 
 from ap_executor.services.executor.errors import OperatorExecutionError
-from ap_executor.services.operator_resolver.errors import UnsupportedOperatorError
-from ap_executor.services.executor.execution_handle import ExecutionHandle
-from ap_executor.services.executor.strategies import ExecutionStrategyFactory
+from ap_executor.services.executor.strategies import strategy_for
 from ap_executor.services.executor.strategies.http_async_polling import (
     HttpAsyncPollingExecutionStrategy,
 )
 from ap_executor.services.executor.strategies.http_sync import HttpSyncExecutionStrategy
-from ap_executor.services.operator_resolver.manifest import (
-    HttpManifestRetriever,
+from ap_executor.services.operator_resolver import (
     OperatorManifest,
-)
-from ap_executor.services.operator_resolver.registry import ServiceInstance
-from ap_executor.services.operator_resolver.registry.consul_registry import (
-    ConsulRegistryClient,
+    OperatorNotFoundError,
+    OperatorResolver,
+    ServiceInstance,
+    consul_service_name,
+    fetch_manifest,
 )
 
 CONSUL_ADDR = "http://consul.test:8500"
@@ -27,12 +25,11 @@ def _client(handler) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
-# --- ConsulRegistryClient -----------------------------------------------------
+# --- Consul lookup ------------------------------------------------------------
 
-def test_normalize_op_name():
-    registry = ConsulRegistryClient(http=None, consul_addr=CONSUL_ADDR)
-    assert registry.normalize_op_name("Text to SQL") == "text-to-sql"
-    assert registry.normalize_op_name("  Weird__Name!!") == "weird-name"
+def test_consul_service_name():
+    assert consul_service_name("Text to SQL") == "text-to-sql"
+    assert consul_service_name("  Weird__Name!!") == "weird-name"
 
 
 @pytest.mark.asyncio
@@ -49,8 +46,8 @@ async def test_resolve_operator_returns_healthy_instance():
         ])
 
     async with _client(handler) as http:
-        registry = ConsulRegistryClient(http, CONSUL_ADDR)
-        instance = await registry.resolve_operator("Text to SQL")
+        resolver = OperatorResolver(http, CONSUL_ADDR)
+        instance = await resolver.find_instance("Text to SQL")
 
     assert instance == ServiceInstance(
         service_id="text-to-sql-1", service_name="text-to-sql",
@@ -69,8 +66,8 @@ async def test_resolve_operator_filters_by_version():
         ])
 
     async with _client(handler) as http:
-        registry = ConsulRegistryClient(http, CONSUL_ADDR)
-        await registry.resolve_operator("Text to SQL", version="2.0.0")
+        resolver = OperatorResolver(http, CONSUL_ADDR)
+        await resolver.find_instance("Text to SQL", version="2.0.0")
 
 
 @pytest.mark.asyncio
@@ -79,9 +76,55 @@ async def test_resolve_operator_raises_when_no_healthy_instance():
         return httpx.Response(200, json=[])
 
     async with _client(handler) as http:
-        registry = ConsulRegistryClient(http, CONSUL_ADDR)
-        with pytest.raises(UnsupportedOperatorError):
-            await registry.resolve_operator("Unknown Operator")
+        resolver = OperatorResolver(http, CONSUL_ADDR)
+        with pytest.raises(OperatorNotFoundError) as exc:
+            await resolver.find_instance("Unknown Operator")
+    assert "'unknown-operator'" in str(exc.value)
+    assert "'Unknown Operator'" in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_find_instance_says_when_only_the_version_filter_failed():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "filter" in request.url.params:
+            return httpx.Response(200, json=[])
+        return httpx.Response(200, json=[
+            {"Service": {"ID": "x", "Service": "text-to-sql", "Address": "10.0.0.5",
+                         "Port": 80, "Meta": {}}, "Node": {"Address": "10.0.0.5"}}
+        ])
+
+    async with _client(handler) as http:
+        with pytest.raises(OperatorNotFoundError) as exc:
+            await OperatorResolver(http, CONSUL_ADDR).find_instance("Text to SQL", "2.0.0")
+    assert "Meta.version == '2.0.0'" in str(exc.value)
+    assert "1 healthy instance(s) exist without that version" in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_find_instance_rejects_a_version_that_would_break_the_consul_filter():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("Consul must not be queried")
+
+    async with _client(handler) as http:
+        with pytest.raises(OperatorNotFoundError, match="invalid version"):
+            await OperatorResolver(http, CONSUL_ADDR).find_instance("Text to SQL", '1" or 1 == 1')
+
+
+@pytest.mark.asyncio
+async def test_resolve_bundles_instance_and_manifest():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/health/service/text-to-sql":
+            return httpx.Response(200, json=[
+                {"Service": {"ID": "x", "Service": "text-to-sql", "Address": "10.0.0.5",
+                             "Port": 8080, "Meta": {}}, "Node": {"Address": "10.0.0.5"}}
+            ])
+        assert str(request.url) == "http://10.0.0.5:8080/.well-known/operator.yaml"
+        return httpx.Response(200, text=yaml.safe_dump(SYNC_MANIFEST_JSON))
+
+    async with _client(handler) as http:
+        resolved = await OperatorResolver(http, CONSUL_ADDR).resolve("Text to SQL")
+    assert resolved.instance.base_url == "http://10.0.0.5:8080"
+    assert resolved.manifest.operator == "Text to SQL"
 
 
 # --- manifest -------------------------------------------------------------
@@ -113,7 +156,7 @@ async def test_fetch_manifest_parses_sync_spec():
     instance = ServiceInstance(service_id="x", service_name="text-to-sql",
                                address="10.0.0.4", port=8080)
     async with _client(handler) as http:
-        manifest = await HttpManifestRetriever(http).fetch(instance.base_url)
+        manifest = await fetch_manifest(http, instance.base_url)
 
     assert manifest.execution.mode == "sync"
     assert manifest.execution.endpoint == "/execute"
@@ -127,7 +170,7 @@ async def test_fetch_manifest_parses_async_spec():
     instance = ServiceInstance(service_id="x", service_name="long-running-op",
                                address="10.0.0.4", port=8080)
     async with _client(handler) as http:
-        manifest = await HttpManifestRetriever(http).fetch(instance.base_url)
+        manifest = await fetch_manifest(http, instance.base_url)
 
     assert manifest.execution.mode == "async"
     assert manifest.execution.poll_endpoint == "/jobs/{id}"
@@ -250,9 +293,9 @@ async def test_http_async_start_honours_configured_id_field():
 
 
 @pytest.mark.asyncio
-async def test_http_async_start_missing_id_field_raises_operator_error():
-    """A start response without the configured id field is an operator error
-    naming the operator and the keys present -- not a bare ``KeyError``."""
+async def test_http_async_start_missing_id_field_is_a_failed_result():
+    """A start response without the configured id field fails at once (no retry),
+    naming the field and the keys present -- not a bare ``KeyError``."""
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(202, json={"status": "pending"})
 
@@ -262,11 +305,10 @@ async def test_http_async_start_missing_id_field_raises_operator_error():
     instance = ServiceInstance(service_id="x", service_name="long-running-op",
                                address="10.0.0.4", port=8080)
     async with _client(handler) as http:
-        with pytest.raises(OperatorExecutionError) as exc:
-            await HttpAsyncPollingExecutionStrategy().start(http, instance, manifest, {})
-    assert "Long Running Op" in str(exc.value)
-    assert "task_id" in str(exc.value)
-    assert "status" in str(exc.value)
+        handle = await HttpAsyncPollingExecutionStrategy().start(http, instance, manifest, {})
+    assert handle.done is True and handle.success is False
+    assert "task_id" in handle.error
+    assert "status" in handle.error
 
 
 @pytest.mark.asyncio
@@ -289,13 +331,82 @@ async def test_http_async_poll_treats_failure_status_as_terminal_failure():
     assert handle.error == "boom"
 
 
-def test_execution_strategy_factory_known_modes():
-    assert isinstance(ExecutionStrategyFactory.create(
-        "sync", "http"), HttpSyncExecutionStrategy)
-    assert isinstance(ExecutionStrategyFactory.create("async", "http"),
-                      HttpAsyncPollingExecutionStrategy)
+@pytest.mark.asyncio
+async def test_http_async_poll_status_is_case_insensitive():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/jobs":
+            return httpx.Response(200, json={"id": "job-1"})
+        return httpx.Response(200, json={"status": "SUCCESS", "result": {"rows": 1}})
+
+    manifest = OperatorManifest.model_validate(ASYNC_MANIFEST_JSON)
+    instance = ServiceInstance(service_id="x", service_name="long-running-op",
+                               address="10.0.0.4", port=8080)
+    strategy = HttpAsyncPollingExecutionStrategy()
+    async with _client(handler) as http:
+        handle = await strategy.poll(http, await strategy.start(http, instance, manifest, {}))
+    assert handle.success is True
+    assert handle.output == {"rows": 1}
 
 
-def test_execution_strategy_factory_unknown_raises():
-    with pytest.raises(UnsupportedOperatorError):
-        ExecutionStrategyFactory.create("sync", "grpc")
+@pytest.mark.asyncio
+async def test_http_async_poll_keeps_the_last_unknown_status():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/jobs":
+            return httpx.Response(200, json={"id": "job-1"})
+        return httpx.Response(200, json={"status": "finished"})
+
+    manifest = OperatorManifest.model_validate(ASYNC_MANIFEST_JSON)
+    instance = ServiceInstance(service_id="x", service_name="long-running-op",
+                               address="10.0.0.4", port=8080)
+    strategy = HttpAsyncPollingExecutionStrategy()
+    async with _client(handler) as http:
+        handle = await strategy.poll(http, await strategy.start(http, instance, manifest, {}))
+    assert handle.done is False
+    assert handle.last_status == "finished"
+    assert handle.max_duration_seconds == 3600.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [500, 503, 408, 429])
+async def test_http_sync_retryable_status_raises(code):
+    """Raised so Dapr retries the activity: waiting may heal these."""
+    manifest = OperatorManifest.model_validate(SYNC_MANIFEST_JSON)
+    instance = ServiceInstance(service_id="x", service_name="text-to-sql",
+                               address="10.0.0.4", port=8080)
+    async with _client(lambda request: httpx.Response(code, text="busy")) as http:
+        with pytest.raises(OperatorExecutionError):
+            await HttpSyncExecutionStrategy().start(http, instance, manifest, {})
+
+
+@pytest.mark.asyncio
+async def test_http_sync_4xx_is_a_failed_result_not_retried():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(422, text="field 'nl' required")
+
+    manifest = OperatorManifest.model_validate(SYNC_MANIFEST_JSON)
+    instance = ServiceInstance(service_id="x", service_name="text-to-sql",
+                               address="10.0.0.4", port=8080)
+    async with _client(handler) as http:
+        handle = await HttpSyncExecutionStrategy().start(http, instance, manifest, {})
+    assert handle.done is True and handle.success is False
+    assert handle.error == "HTTP 422: field 'nl' required"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response, expected", [
+    (httpx.Response(200, json=["SELECT 1"]), "must be a JSON object, got list"),
+    (httpx.Response(200, text="SELECT 1"), "not JSON"),
+])
+async def test_http_sync_non_object_output_is_a_clear_failure(response, expected):
+    manifest = OperatorManifest.model_validate(SYNC_MANIFEST_JSON)
+    instance = ServiceInstance(service_id="x", service_name="text-to-sql",
+                               address="10.0.0.4", port=8080)
+    async with _client(lambda request: response) as http:
+        handle = await HttpSyncExecutionStrategy().start(http, instance, manifest, {})
+    assert handle.done is True and handle.success is False
+    assert expected in handle.error
+
+
+def test_strategy_for_every_manifest_mode():
+    assert isinstance(strategy_for("sync", "http"), HttpSyncExecutionStrategy)
+    assert isinstance(strategy_for("async", "http"), HttpAsyncPollingExecutionStrategy)

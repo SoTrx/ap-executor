@@ -18,8 +18,7 @@ from ap_executor.services.datasets import (
 )
 from ap_executor.services.executor.errors import OperatorExecutionError
 from ap_executor.services.executor.execution import OperatorInvocationInput
-from ap_executor.services.operator_resolver.manifest import OperatorManifest
-from ap_executor.services.operator_resolver.registry import ServiceInstance
+from ap_executor.services.operator_resolver import OperatorManifest, ServiceInstance
 from ap_executor.workflows.operator_execution import execute_operator_activity
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"

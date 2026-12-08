@@ -1,5 +1,19 @@
-from .errors import UnsupportedOperatorError
-from .operator_resolver import OperatorResolver
-from .resolved_operator import ResolvedOperator
+from .manifest import OperatorManifest
+from .resolver import (
+    OperatorNotFoundError,
+    OperatorResolver,
+    ResolvedOperator,
+    ServiceInstance,
+    consul_service_name,
+    fetch_manifest,
+)
 
-__all__ = ["OperatorResolver", "ResolvedOperator", "UnsupportedOperatorError"]
+__all__ = [
+    "OperatorManifest",
+    "OperatorNotFoundError",
+    "OperatorResolver",
+    "ResolvedOperator",
+    "ServiceInstance",
+    "consul_service_name",
+    "fetch_manifest",
+]

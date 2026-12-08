@@ -9,8 +9,7 @@ from ap_executor.services.executor.strategies.http_async_polling import (
     HttpAsyncPollingExecutionStrategy,
 )
 from ap_executor.services.executor.strategies.http_sync import HttpSyncExecutionStrategy
-from ap_executor.services.operator_resolver.manifest import OperatorManifest
-from ap_executor.services.operator_resolver.registry import ServiceInstance
+from ap_executor.services.operator_resolver import OperatorManifest, ServiceInstance
 
 SYNC_MANIFEST = {
     "manifest_version": "0.1.0", "operator": "Text to SQL", "version": "1.0.0",

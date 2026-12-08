@@ -8,9 +8,8 @@ from pathlib import Path
 import pytest
 
 from ap_executor.domain.ap_instance import ApInstance
-from ap_executor.services.executor.errors import OperatorExecutionError
-from ap_executor.services.operator_resolver.manifest import OperatorManifest
-from ap_executor.workflows.operator_execution import _filter_inputs
+from ap_executor.services.operator_resolver import OperatorManifest
+from ap_executor.workflows.operator_execution import _filter_inputs, _missing_inputs
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 
@@ -178,8 +177,7 @@ def test_additional_inputs_still_enforces_declared_requirements():
         additional_inputs=True,
     )
 
-    with pytest.raises(OperatorExecutionError, match="missing required input 'instruction'"):
-        _filter_inputs({"sql_query": "SELECT 1"}, manifest)
+    assert _missing_inputs({"sql_query": "SELECT 1"}, manifest) == ["instruction"]
 
 
 def test_additional_inputs_does_not_hand_over_the_ap_graph():

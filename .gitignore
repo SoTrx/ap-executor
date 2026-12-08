@@ -13,3 +13,6 @@ wheels/
 # Slop
 .copilot
 .claude
+
+# Local settings, may hold secrets: copy .env.example
+.env

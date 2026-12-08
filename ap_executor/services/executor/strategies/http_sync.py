@@ -4,16 +4,19 @@ from typing import Any, Dict, Optional
 import httpx
 
 from ap_executor.services.auth import TokenProvider
-from ap_executor.services.executor.errors import OperatorExecutionError
 from ap_executor.services.executor.execution_handle import ExecutionHandle
 from ap_executor.services.executor.strategies._auth_request import authorized_request
-from ap_executor.services.executor.strategies.http_async_polling import TERMINAL_FAILURE
-from ap_executor.services.operator_resolver.manifest import OperatorManifest
-from ap_executor.services.operator_resolver.registry import ServiceInstance
+from ap_executor.services.executor.strategies.strategy import (
+    TERMINAL_FAILURE,
+    failed,
+    json_object,
+    status_of,
+)
+from ap_executor.services.operator_resolver import OperatorManifest, ServiceInstance
 
 
 class HttpSyncExecutionStrategy:
-    """Calls ``execution.endpoint`` and returns the response body as the operator's output."""
+    """Calls ``execution.endpoint``; the JSON object it answers is the operator's output."""
 
     async def start(
         self,
@@ -25,7 +28,6 @@ class HttpSyncExecutionStrategy:
         token_provider: Optional[TokenProvider] = None,
     ) -> ExecutionHandle:
         spec = manifest.execution
-
         resp = await authorized_request(
             http,
             "POST",
@@ -35,17 +37,13 @@ class HttpSyncExecutionStrategy:
             json=inputs,
             timeout=spec.timeout_seconds,
         )
-        if resp.is_error:
-            raise OperatorExecutionError(
-                manifest.operator, f"HTTP {resp.status_code}: {resp.text}")
-
-        body = resp.json()
+        body = json_object(manifest.operator, resp)
+        if isinstance(body, ExecutionHandle):
+            return body
         # Same convention as the async strategy: a 2xx whose body reports a failed
-        # status is the operator's answer, not a transport blip, so it is a failed
-        # result rather than an exception (which Dapr would retry).
-        if isinstance(body, dict) and body.get("status") in TERMINAL_FAILURE:
-            return ExecutionHandle(done=True, success=False, output=body,
-                                   error=str(body.get("error") or body.get("message") or body))
+        # status is the operator's answer, not a transport blip.
+        if status_of(body) in TERMINAL_FAILURE:
+            return failed(str(body.get("error") or body.get("message") or body), output=body)
         return ExecutionHandle(done=True, success=True, output=body)
 
     async def poll(

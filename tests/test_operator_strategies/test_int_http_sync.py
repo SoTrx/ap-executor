@@ -9,9 +9,8 @@ import pytest
 from fastapi import HTTPException
 
 from ap_executor.services.executor.errors import OperatorExecutionError
-from ap_executor.services.executor.strategies import ExecutionStrategyFactory
-from ap_executor.services.operator_resolver.manifest import HttpManifestRetriever
-from ap_executor.services.operator_resolver.registry import ServiceInstance
+from ap_executor.services.executor.strategies import strategy_for
+from ap_executor.services.operator_resolver import ServiceInstance, fetch_manifest
 
 MANIFEST = {
     "manifest_version": "0.1.0",
@@ -39,9 +38,8 @@ async def test_sync_operator_executes_end_to_end(operator_apps):
                              "query": f"SELECT '{inp['nl']}'"})
 
     async with _client(app) as http:
-        manifest = await HttpManifestRetriever(http).fetch(INSTANCE.base_url)
-        strategy = ExecutionStrategyFactory.create(
-            manifest.execution.mode, manifest.execution.protocol)
+        manifest = await fetch_manifest(http, INSTANCE.base_url)
+        strategy = strategy_for(manifest.execution.mode, manifest.execution.protocol)
         handle = await strategy.start(http, INSTANCE, manifest, {"nl": "all users"})
 
     assert manifest.execution.mode == "sync"
@@ -58,8 +56,7 @@ async def test_sync_operator_error_raises(operator_apps):
     app = operator_apps.sync(MANIFEST, _boom)
 
     async with _client(app) as http:
-        manifest = await HttpManifestRetriever(http).fetch(INSTANCE.base_url)
-        strategy = ExecutionStrategyFactory.create(
-            manifest.execution.mode, manifest.execution.protocol)
+        manifest = await fetch_manifest(http, INSTANCE.base_url)
+        strategy = strategy_for(manifest.execution.mode, manifest.execution.protocol)
         with pytest.raises(OperatorExecutionError):
             await strategy.start(http, INSTANCE, manifest, {"nl": "boom"})

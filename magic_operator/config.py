@@ -51,7 +51,7 @@ _EXECUTION_TIMEOUT_HEADROOM_SECONDS = 10.0
 
 
 class InputSpec(BaseModel):
-    """Same shape as `OperatorIOSpec` (ap_executor/services/operator_resolver/manifest/manifest.py)."""
+    """Same shape as `OperatorIOSpec` (ap_executor/services/operator_resolver/manifest.py)."""
     name: str
     type: str
     required: bool = True
@@ -128,8 +128,8 @@ def _load_declaration(path: str) -> OperatorDeclaration:
     execution_mode = raw.get("execution_mode", "sync_http")
     if execution_mode == "messaging":
         raise MagicOperatorConfigError(
-            "execution_mode: messaging is reserved but unsupported: the AP Executor's "
-            "ExecutionStrategyFactory only supports protocol='http' today, so a "
+            "execution_mode: messaging is reserved but unsupported: "
+            "the executor only supports protocol='http' today, so a "
             "messaging-based operator could never actually be invoked (see docs/docs/operators.md)."
         )
     if execution_mode not in _VALID_EXECUTION_MODES:

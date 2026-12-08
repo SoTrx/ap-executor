@@ -176,6 +176,7 @@ def test_async_http_manifest_self_served(tmp_path):
         "id_field": "id",
         "auth": "none",
         "timeout_seconds": 40.0,
+        "max_duration_seconds": 3600.0,
     }
 
 

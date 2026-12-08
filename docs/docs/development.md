@@ -64,22 +64,18 @@ ap_executor/
 │   └── ap_instance.py      # ApInstance – iter_operators() (topo order), resolve_operator_input_values()
 ├── services/
 │   ├── operator_resolver/
-│   │   ├── operator_resolver.py   # OperatorResolver – registry + manifest fetch -> ResolvedOperator
-│   │   ├── resolved_operator.py   # ResolvedOperator dataclass
-│   │   ├── factory.py             # default_operator_resolver() – shared prod construction (di.py + operator_execution.py)
-│   │   ├── errors.py              # UnsupportedOperatorError
-│   │   ├── manifest/              # OperatorManifest schema, HttpManifestRetriever
-│   │   └── registry/              # OperatorRegistry protocol, ConsulRegistryClient, ServiceInstance
+│   │   ├── manifest.py            # OperatorManifest schema (what /.well-known/operator.yaml must contain)
+│   │   └── resolver.py            # OperatorResolver – Consul lookup + manifest fetch -> ResolvedOperator
 │   └── executor/
 │       ├── execution.py           # OperatorInvocationInput, OperatorResult, ExecutionResult, statuses
 │       ├── execution_handle.py    # ExecutionHandle – in-flight/completed operator invocation state
 │       ├── errors.py              # OperatorExecutionError
-│       └── strategies/            # OperatorExecutionStrategy protocol, http_sync.py, http_async_polling.py, factory.py
+│       └── strategies/            # strategy.py (protocol + shared error rules), http_sync.py, http_async_polling.py; strategy_for() in __init__.py
 ├── workflows/
 │   ├── ap_execution.py       # Dapr workflow orchestrator (must stay I/O-free)
 │   ├── operator_execution.py # Dapr activities – all I/O happens here
 │   └── runtime.py            # module-level WorkflowRuntime instance (wfr) + dapr-ext-workflow alias patch
-├── di.py                   # FastAPI lifespan – starts the Dapr WorkflowRuntime, exposes DaprWorkflowClient + OperatorResolver
+├── di.py                   # FastAPI lifespan – starts the Dapr WorkflowRuntime, exposes DaprWorkflowClient
 └── main.py                 # FastAPI application entry point
 ```
 

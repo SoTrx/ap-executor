@@ -135,8 +135,17 @@ def ap_execution_workflow(ctx: DaprWorkflowContext, instance: ApInstance):
             )
             handle = ExecutionHandle.model_validate(raw)
 
-            # And poll until it completes (or fails)
+            # And poll until it completes (or fails), for at most the manifest's
+            # max_duration_seconds. ctx.current_utc_datetime is the replay-safe clock.
+            polling_since = ctx.current_utc_datetime
             while not handle.done:
+                waited = (ctx.current_utc_datetime - polling_since).total_seconds()
+                if handle.max_duration_seconds is not None and waited >= handle.max_duration_seconds:
+                    handle = handle.model_copy(update={"done": True, "error": (
+                        f"no terminal status after {waited:.0f}s "
+                        f"(last status: {handle.last_status!r}); known statuses are "
+                        "done/completed/success and error/failed/failure")})
+                    break
                 yield ctx.create_timer(POLL_INTERVAL)
                 raw = yield ctx.call_activity(
                     poll_operator_activity,

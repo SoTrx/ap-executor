@@ -1,15 +1,15 @@
 from .errors import OperatorExecutionError
 from .strategies import (
-    ExecutionStrategyFactory,
     HttpAsyncPollingExecutionStrategy,
     HttpSyncExecutionStrategy,
     OperatorExecutionStrategy,
+    strategy_for,
 )
 
 __all__ = [
     "OperatorExecutionStrategy",
     "HttpSyncExecutionStrategy",
     "HttpAsyncPollingExecutionStrategy",
-    "ExecutionStrategyFactory",
     "OperatorExecutionError",
+    "strategy_for",
 ]

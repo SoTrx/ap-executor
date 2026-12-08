@@ -20,6 +20,7 @@ dummy cluster transport — no activity-body duplication needed.
 """
 import inspect
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict
 
@@ -31,10 +32,6 @@ import ap_executor.workflows.ap_execution as ap_execution_module
 from ap_executor.domain.ap_instance import ApInstance
 from ap_executor.services.executor.execution import ExecutionStatus, OperatorStatus
 from ap_executor.services.operator_resolver import OperatorResolver
-from ap_executor.services.operator_resolver.manifest import HttpManifestRetriever
-from ap_executor.services.operator_resolver.registry.consul_registry import (
-    ConsulRegistryClient,
-)
 from ap_executor.workflows.ap_execution import (
     ap_execution_workflow as _decorated_workflow,
 )
@@ -117,10 +114,7 @@ def _make_activities(transport: httpx.AsyncBaseTransport):
         return await real_execute(
             None, inp,
             http_client_factory=lambda: httpx.AsyncClient(transport=transport),
-            operator_resolver_factory=lambda http: OperatorResolver(
-                ConsulRegistryClient(
-                    http, CONSUL_ADDR), HttpManifestRetriever(http)
-            ),
+            operator_resolver_factory=lambda http: OperatorResolver(http, CONSUL_ADDR),
         )
 
     async def poll(handle) -> dict:
@@ -143,11 +137,15 @@ class _FakeWorkflowContext:
         # context keeps only the latest, but the sequence is the whole point of
         # progress reporting, so the fake records all of them.
         self.custom_statuses: list = []
+        # Replay-safe clock; each timer moves it forward by its interval.
+        self.current_utc_datetime = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
     def call_activity(self, activity, *, input, retry_policy=None):
         return activity(input)
 
-    def create_timer(self, _interval):
+    def create_timer(self, interval):
+        self.current_utc_datetime += interval
+
         async def _noop():
             return None
         return _noop()
@@ -298,6 +296,36 @@ async def test_ap_instance_async_operator_polls_through_orchestrator(operator_ap
     assert result.operators[0].status == OperatorStatus.SUCCESS
     assert result.operators[0].result == {"rows": 42}
     assert result.operators[0].execution_mode == "async"
+
+
+@pytest.mark.asyncio
+async def test_async_operator_that_never_finishes_stops_at_max_duration(operator_apps, patch_activities):
+    """A job stuck in a status the executor does not know ends at the manifest's
+    max_duration_seconds, and the error names that last status."""
+    ap_id = "b2000000-0000-4000-8000-000000000001"
+    op_id = "b2000000-0000-4000-8000-000000000002"
+    manifest = {
+        "manifest_version": "0.1.0", "operator": "Async Job", "version": "1.0.0",
+        "execution": {"mode": "async", "protocol": "http", "max_duration_seconds": 12,
+                      "start_endpoint": "/jobs", "poll_endpoint": "/jobs/{id}"},
+    }
+    patch_activities(_ClusterTransport({
+        "consul": _make_consul_app({"async-job": "async-job"}),
+        "async-job": operator_apps.async_(manifest, {}, running_polls=10**6),
+    }))
+    instance = ApInstance.model_validate({"ap": {
+        "nodes": [
+            {"id": ap_id, "labels": ["Analytical_Pattern"],
+             "properties": {"name": "Async AP", "process": "job", "publishedDate": "2026-01-01"}},
+            {"id": op_id, "labels": ["Async_Operator", "Operator"],
+             "properties": {"name": "Async Job", "step": 1}},
+        ],
+        "edges": [{"from": ap_id, "to": op_id, "labels": ["consist_of"]}],
+    }})
+    result = await _drive(ap_execution_workflow(_FakeWorkflowContext(), instance))
+
+    assert result.operators[0].status == OperatorStatus.ERROR
+    assert result.operators[0].error.startswith("no terminal status after 15s (last status: 'running')")
 
 
 @pytest.mark.asyncio

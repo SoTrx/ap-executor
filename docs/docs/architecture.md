@@ -17,12 +17,11 @@ Dapr Workflow orchestrator (workflows/ap_execution.py :: ap_execution_workflow)
       ▼
 Dapr activities (workflows/operator_execution.py :: execute_operator_activity / poll_operator_activity)
       │  ALL I/O happens here
-      ├─ OperatorResolver.resolve() (services/operator_resolver/operator_resolver.py)
-      │    ├─ Consul lookup (services/operator_resolver/registry/consul_registry.py)
-      │    └─ manifest fetch (services/operator_resolver/manifest/http_manifest_retriever.py
-      │                        → GET /.well-known/operator.yaml)
+      ├─ OperatorResolver.resolve() (services/operator_resolver/resolver.py)
+      │    ├─ Consul lookup (find_instance)
+      │    └─ manifest fetch (fetch_manifest → GET /.well-known/operator.yaml)
       └─ dispatch via OperatorExecutionStrategy (services/executor/strategies/{http_sync,http_async_polling}.py,
-                                                   selected by strategies/factory.py::ExecutionStrategyFactory.create)
+                                                   selected by strategies/__init__.py::strategy_for)
       ▼
 Externally-deployed operator microservice (HTTP)
 ```
@@ -83,10 +82,10 @@ sequenceDiagram
 
 ## Operator Contract
 
-Every operator implementation exposes a manifest at `/.well-known/operator.yaml` (`services/operator_resolver/manifest/manifest.py::OperatorManifest`) declaring its name, version, typed inputs/outputs, and its execution mode:
+Every operator implementation exposes a manifest at `/.well-known/operator.yaml` (`services/operator_resolver/manifest.py::OperatorManifest`) declaring its name, version, typed inputs/outputs, and its execution mode:
 
 - **`sync`** (`OperatorExecutionSyncSpec`) — a single `endpoint` that runs the operator and returns its result immediately. Handled by `HttpSyncExecutionStrategy`.
-- **`async`** (`OperatorExecutionAsyncSpec`) — a `start_endpoint` that kicks off a job and a `poll_endpoint` (templated with the job id) to check on it. Handled by `HttpAsyncPollingExecutionStrategy`, which the orchestrator polls on a timer (`workflows/ap_execution.py`'s `POLL_INTERVAL`) rather than blocking a single activity call for the operator's whole duration.
+- **`async`** (`OperatorExecutionAsyncSpec`) — a `start_endpoint` that kicks off a job and a `poll_endpoint` (templated with the job id) to check on it. Handled by `HttpAsyncPollingExecutionStrategy`, which the orchestrator polls on a timer (`workflows/ap_execution.py`'s `POLL_INTERVAL`) rather than blocking a single activity call for the operator's whole duration, for at most the manifest's `max_duration_seconds`.
 
 See [Registering an Operator](operators.md) for the full manifest schema, Consul registration requirements, and worked examples.
 
@@ -96,7 +95,7 @@ See [Registering an Operator](operators.md) for the full manifest schema, Consul
 
 `ApInstance` (`domain/ap_instance.py`) owns both graph concerns:
 
-1. `iter_operators()` — topological order over `Operator`-labeled nodes, using Kahn's algorithm on `follows` edges (predecessors run first). Operators without ordering constraints are appended in node-list order.
+1. `iter_operators()` — topological order over `Operator`-labeled nodes, using Kahn's algorithm on `follows` edges (predecessors run first). Operators without ordering constraints are appended in node-list order. A loop in the `follows` edges is rejected when the `ApInstance` is validated (a 422 at the API).
 2. `resolve_operator_input_values(operator_id)` — merges an operator's caller-supplied parameters (`state[operator_id]`) with any values wired in from upstream operators via `input`-labeled edges (whose `properties.mapping` may hop through an intermediate `ResultType` node reached by an `output`-labeled edge). Upstream-mapped values override same-named caller parameters.
 
 The orchestrator calls `resolve_operator_input_values` right before dispatching each operator, and writes each operator's output back into `instance.state[operator_id]` once it completes, so it's visible to any downstream operator resolved afterwards in the same run.
@@ -105,7 +104,7 @@ The orchestrator calls `resolve_operator_input_values` right before dispatching 
 
 `ap_executor/di.py` is a FastAPI `lifespan` context manager: it starts the Dapr `WorkflowRuntime` (which registers the AP execution workflow and its activities, then connects to the local Dapr sidecar), and exposes a shared `DaprWorkflowClient` via `app.state`, injected into route handlers through `Depends(get_workflow_client)`.
 
-It also exposes `get_operator_resolver()`, a FastAPI dependency for the shared `OperatorResolver`. Its actual construction logic (`OperatorResolver` + `ConsulRegistryClient` + `HttpManifestRetriever`) lives in `services/operator_resolver/factory.py::default_operator_resolver`, not in `di.py` itself — `di.py` imports `ap_executor.workflows` at module scope to register the workflow, and importing any submodule of `ap_executor.workflows` always runs that package's `__init__.py` first, which imports `ap_execution.py` → `operator_execution.py`. That makes `di.py` transitively depend on `operator_execution.py`, so `operator_execution.py` can never import back from `di.py` without a cycle. `default_operator_resolver` is the one shared implementation; both `di.get_operator_resolver` (for FastAPI routes) and `operator_execution.py`'s `operator_resolver_factory` default depend on it directly, instead of one depending on the other.
+The `OperatorResolver` is built inside the activity (`OperatorResolver.from_env`, which reads `CONSUL_HTTP_ADDR`); routes never need one. The activities take `http_client_factory` / `operator_resolver_factory` arguments so tests can point them at in-process fakes.
 
 ### dapr-ext-workflow alias round-trip
 
