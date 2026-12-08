@@ -169,3 +169,12 @@ def test_async_http_manifest_self_served(tmp_path):
         "auth": "none",
         "timeout_seconds": 30.0,
     }
+
+
+def test_render_prompt_json_encodes_non_string_inputs():
+    from magic_operator.prompt import render_prompt
+
+    prompt = render_prompt("{instruction}\n{batch}", {
+        "instruction": "Explain", "batch": {"ok": True, "items": [None]}})
+
+    assert prompt == 'Explain\n{"ok": true, "items": [null]}'
