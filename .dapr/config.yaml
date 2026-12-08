@@ -1,0 +1,11 @@
+apiVersion: dapr.io/v1alpha1
+kind: Configuration
+metadata:
+  name: appconfig
+spec:
+  tracing:
+    samplingRate: "1"
+    otel:
+      endpointAddress: "executor-aspire-dashboard:18889"
+      isSecure: false
+      protocol: grpc

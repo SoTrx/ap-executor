@@ -1,14 +1,16 @@
 {
-    "name": "WP4 - Explain AP",
+    "name": "WP4 - Execute AP",
     "dockerComposeFile": "docker-compose.yml",
     "service": "devcontainer",
     "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
     "features": {
         "ghcr.io/devcontainers-extra/features/uv:1": {},
         "ghcr.io/devcontainers-extra/features/ruff:2": {},
-        "ghcr.io/devcontainers/features/docker-in-docker:4": {
-            "moby": false
-        },
+        // "ghcr.io/devcontainers/features/docker-in-docker:4.1.0": {
+        //     "moby": false,
+        //     "disableIp6tables": true,
+        //     "iptablesSwitchAtRuntime":false
+        // },
         "ghcr.io/dapr/cli/dapr-cli:0": {}
     },
     "customizations": {
@@ -40,5 +42,7 @@
             }
         }
     },
-    "postCreateCommand": "bash .devcontainer/post-create.sh"
+    "postCreateCommand": "bash .devcontainer/post-create.sh",
+    "postStartCommand": "sudo update-alternatives --set iptables /usr/sbin/iptables-nft && (sudo service docker restart || true)"
+
 }

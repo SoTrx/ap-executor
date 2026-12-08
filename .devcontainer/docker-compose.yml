@@ -5,13 +5,20 @@ services:
       - ../..:/workspaces:cached
     #    network_mode: service:db
     command: sleep infinity
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
     environment:
       - CONSUL_HTTP_ADDR=http://executor-consul:8500
       - DAPR_HTTP_PORT=3500
       - DAPR_GRPC_PORT=50001
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://executor-aspire-dashboard:18889
+      - OTEL_EXPORTER_OTLP_PROTOCOL=grpc
     depends_on:
       executor-consul:
         condition: service_healthy
+      executor-aspire-dashboard:
+        condition: service_started
 
   # --- Redis Service (Dapr actor/workflow state store backend) ---
   executor-redis:
@@ -69,8 +76,10 @@ services:
       - "-placement-host-address=executor-dapr-placement:50005"
       - "-scheduler-host-address=executor-dapr-scheduler:50006"
       - "-resources-path=/components"
+      - "-config=/config.yaml"
     volumes:
       - ../.dapr/components:/components
+      - ../.dapr/config.yaml:/config.yaml
     # Shares the devcontainer's network namespace so the app can reach it at
     # localhost, matching Dapr's standard self-hosted colocation pattern.
     network_mode: "service:devcontainer"
@@ -82,3 +91,17 @@ services:
         condition: service_started
       executor-redis:
         condition: service_healthy
+      executor-aspire-dashboard:
+        condition: service_started
+
+  # --- Aspire Dashboard (standalone OTLP viewer for traces/logs/metrics in dev) ---
+  # https://aspire.dev/dashboard/standalone/
+  executor-aspire-dashboard:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:latest
+    container_name: executor-aspire-dashboard
+    environment:
+      # No auth in dev; the dashboard is only reachable within the compose network / forwarded port.
+      - ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS=true
+    ports:
+      - "18888:18888" # Dashboard UI
+    restart: always
