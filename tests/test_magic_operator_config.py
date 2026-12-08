@@ -249,7 +249,7 @@ def test_instruction_mode_manifest_opts_into_additional_inputs(tmp_path):
     assert body["additional_inputs"] is True
     assert [i["name"] for i in body["inputs"]] == ["instruction"]
     assert body["outputs"] == [
-        {"name": "response", "type": "string", "required": True, "default": None}]
+        {"name": "response", "type": "string", "required": True, "default": None, "dataset": None}]
 
 
 def test_instruction_mode_rejects_template_naming_a_payload_input(tmp_path):
