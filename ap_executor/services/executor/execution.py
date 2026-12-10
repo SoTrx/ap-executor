@@ -1,4 +1,5 @@
 """Execution model types for the AP Executor."""
+from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
@@ -36,6 +37,7 @@ class OperatorResult(BaseModel):
     error: Optional[str] = None
     service_instance: Optional[str] = None
     execution_mode: Optional[str] = None
+    duration_seconds: Optional[float] = None
 
 
 class ExecutionStatus(str, Enum):
@@ -53,6 +55,9 @@ class ExecutionResult(BaseModel):
     operators: List[OperatorResult] = []
     error: Optional[str] = None
     workflow_instance_id: Optional[str] = None
+    ap_id: Optional[str] = None
+    started_at: Optional[datetime] = None
+    duration_seconds: Optional[float] = None
 
     @property
     def summary(self) -> Dict[str, int]:

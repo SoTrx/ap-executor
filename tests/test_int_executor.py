@@ -138,7 +138,8 @@ class _FakeWorkflowContext:
         # progress reporting, so the fake records all of them.
         self.custom_statuses: list = []
         # Replay-safe clock; each timer moves it forward by its interval.
-        self.current_utc_datetime = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        # UTC without a time zone, as Dapr gives it.
+        self.current_utc_datetime = datetime(2026, 1, 1)
 
     def call_activity(self, activity, *, input, retry_policy=None):
         return activity(input)
@@ -186,6 +187,17 @@ async def _drive(generator):
 def _load_instance(name: str, parameters: dict) -> ApInstance:
     ap_json = json.loads((FIXTURES / name).read_text())
     return ApInstance.model_validate({"ap": ap_json, "state": parameters})
+
+
+@pytest.fixture(autouse=True)
+def recorded(monkeypatch):
+    """The MoMa recording activity, replaced by the list of results it is given."""
+    calls = []
+
+    async def record(result):
+        calls.append(result)
+    monkeypatch.setattr(ap_execution_module, "record_evaluation_activity", record)
+    return calls
 
 
 @pytest.fixture
@@ -259,7 +271,7 @@ async def test_operator_reporting_error_in_a_200_stops_the_chain(operator_apps, 
 
 
 @pytest.mark.asyncio
-async def test_ap_instance_async_operator_polls_through_orchestrator(operator_apps, patch_activities):
+async def test_ap_instance_async_operator_polls_through_orchestrator(operator_apps, patch_activities, recorded):
     """A single async operator is started and polled to completion by the orchestrator."""
     ap_id = "b1000000-0000-4000-8000-000000000001"
     op_id = "b1000000-0000-4000-8000-000000000002"
@@ -296,6 +308,15 @@ async def test_ap_instance_async_operator_polls_through_orchestrator(operator_ap
     assert result.operators[0].status == OperatorStatus.SUCCESS
     assert result.operators[0].result == {"rows": 42}
     assert result.operators[0].execution_mode == "async"
+
+    # Timed on the workflow clock, which only the poll timers move here.
+    assert result.started_at == datetime(2026, 1, 1, tzinfo=timezone.utc)
+    assert result.operators[0].duration_seconds > 0
+    assert result.operators[0].duration_seconds % 5 == 0
+    assert result.duration_seconds == result.operators[0].duration_seconds
+    # ...and the finished run is handed to MoMa, under the AP it ran.
+    assert recorded == [result]
+    assert result.ap_id == ap_id
 
 
 @pytest.mark.asyncio

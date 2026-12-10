@@ -6,6 +6,7 @@ Schedules a Dapr workflow instance and returns its ``instance_id`` (as
 """
 from json import loads
 from logging import getLogger
+from uuid import uuid4
 from typing import Annotated, Any, Optional
 
 from dapr.ext.workflow import WorkflowStatus
@@ -59,7 +60,11 @@ async def execute_ap_async(
     """
     logger.info("Async execution dispatched")
 
-    instance_id = await client.schedule_new_workflow(workflow=ap_execution_workflow, input=instance)
+    instance_id = await client.schedule_new_workflow(
+        workflow=ap_execution_workflow, input=instance,
+        # A standard UUID rather than Dapr's dash-less default: it is also the
+        # executionId of the run's Evaluation in MoMa, typed as a UUID there.
+        instance_id=str(uuid4()))
 
     response.status_code = status.HTTP_202_ACCEPTED
     return AsyncExecutionTaskResponse(task_id=instance_id, status="pending")

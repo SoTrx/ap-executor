@@ -8,6 +8,7 @@ instead.
 """
 import os
 from logging import getLogger
+from uuid import uuid4
 from typing import Annotated
 
 from dapr.ext.workflow import WorkflowStatus
@@ -42,7 +43,11 @@ async def execute_ap_sync(
     """
     logger.info("Synchronous execution requested")
 
-    instance_id = await client.schedule_new_workflow(workflow=ap_execution_workflow, input=instance)
+    instance_id = await client.schedule_new_workflow(
+        workflow=ap_execution_workflow, input=instance,
+        # A standard UUID rather than Dapr's dash-less default: it is also the
+        # executionId of the run's Evaluation in MoMa, typed as a UUID there.
+        instance_id=str(uuid4()))
 
     try:
         state = await client.wait_for_workflow_completion(

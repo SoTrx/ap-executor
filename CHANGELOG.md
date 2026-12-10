@@ -1,5 +1,4 @@
 ## Features
-- Data inputs: an `input` edge without a mapping passes its whole source node (a `RelationalDatabase`, for instance) to the operator input whose `type` is one of the node's labels. A node no input is typed for is not sent; two nodes for one input fail the operator at once. See `docs/docs/operators.md#data-inputs`.
-
-## Breaking
-- Dataset binding is removed: the `datasets` field of an execution request, the manifest's `dataset:` on inputs, and the `MOMA_MANAGEMENT_URL`, `DATASET_DB_USERNAME`, `DATASET_DB_PASSWORD` settings. Old requests and manifests still parse; the fields are ignored. Operators that read a database now take its node and hold their own read-only credentials.
+- Execution history in MoMa: with `MOMA_MANAGEMENT_URL` set, each finished run is posted to MoMa as a `SystemEvaluation` of its AP (`POST /aps/{id}/evaluations`), with its status, start time, duration and per-operator durations and errors. Best effort: an AP MoMa does not hold is logged, never fails the run. See `docs/docs/usage.md#execution-history`.
+- Durations: results carry `ap_id`, `started_at` and `duration_seconds`, and each operator its `duration_seconds`.
+- Run ids (`task_id`, `workflow_instance_id`) are standard UUIDs, the `executionId` MoMa expects.

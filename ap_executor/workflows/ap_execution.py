@@ -3,7 +3,7 @@
 Determinism note: this module must never perform I/O directly; the actual
 per-operator execution logic lives in ``ap_executor.services.executor``.
 """
-from datetime import timedelta
+from datetime import timedelta, timezone
 from json import dumps
 from logging import getLogger
 from typing import Dict, List, Optional
@@ -23,6 +23,7 @@ from ap_executor.workflows.operator_execution import (
     execute_operator_activity,
     poll_operator_activity,
 )
+from ap_executor.workflows.record_evaluation import record_evaluation_activity
 from ap_executor.workflows.runtime import wfr
 
 DEFAULT_RETRY_POLICY = RetryPolicy(
@@ -41,6 +42,12 @@ POLL_INTERVAL = timedelta(seconds=5)
 MAX_CUSTOM_STATUS_BYTES = 32 * 1024
 
 logger = getLogger(__name__)
+
+
+def _seconds_since(ctx: DaprWorkflowContext, since) -> float:
+    """Elapsed time on the replay-safe clock: the start of the current episode,
+    so a step that is polled is timed to within POLL_INTERVAL."""
+    return round((ctx.current_utc_datetime - since).total_seconds(), 3)
 
 
 def _operator_stub(operator, status: OperatorStatus) -> OperatorResult:
@@ -105,6 +112,7 @@ def ap_execution_workflow(ctx: DaprWorkflowContext, instance: ApInstance):
     # snapshots need the full sequence up front to report "step N of M".
     ordered = list(instance.iter_operators())
     done: Dict[str, OperatorResult] = {}
+    started_at = ctx.current_utc_datetime
 
     try:
         # For each operator (in execution order)...
@@ -126,6 +134,7 @@ def ap_execution_workflow(ctx: DaprWorkflowContext, instance: ApInstance):
             # here rather than after completion is what makes the snapshot
             # useful: the interesting window is precisely while it is in flight.
             _publish_progress(ctx, ordered, done, running_id=op_id)
+            op_started_at = ctx.current_utc_datetime
 
             # Start the operator execution...
             raw = yield ctx.call_activity(
@@ -170,6 +179,7 @@ def ap_execution_workflow(ctx: DaprWorkflowContext, instance: ApInstance):
                 error=handle.error,
                 service_instance=handle.service_instance,
                 execution_mode=handle.execution_mode,
+                duration_seconds=_seconds_since(ctx, op_started_at),
             )
             operators.append(result)
             done[op_id] = result
@@ -193,11 +203,22 @@ def ap_execution_workflow(ctx: DaprWorkflowContext, instance: ApInstance):
             status=OperatorStatus.ERROR,
             error=str(e),
         ))
-    return ExecutionResult(
+    result = ExecutionResult(
         status=_aggregate_status(operators),
         operators=operators,
         workflow_instance_id=ctx.instance_id,
+        ap_id=ap_id,
+        # Dapr's clock is UTC without a time zone; say so, or readers take it as local time.
+        started_at=started_at.replace(tzinfo=timezone.utc),
+        duration_seconds=_seconds_since(ctx, started_at),
     )
+    # The run's metrics go to MoMa, which keeps the execution history. No retry:
+    # a retried POST that had in fact succeeded would record the run twice.
+    try:
+        yield ctx.call_activity(record_evaluation_activity, input=result)
+    except Exception as e:  # noqa: BLE001 - the activity is best effort, the result stands
+        logger.warning("Recording run %s failed: %s", ctx.instance_id, e)
+    return result
 
 
 def _aggregate_status(operators: List[OperatorResult]) -> ExecutionStatus:

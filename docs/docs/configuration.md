@@ -16,6 +16,7 @@ All variables have working defaults matching the underlying SDKs' own defaults, 
 | `DAPR_RUNTIME_HOST` | `localhost` | Dapr sidecar host |
 | `DAPR_GRPC_PORT` | `50001` | Dapr sidecar gRPC port |
 | `DAPR_HTTP_PORT` | `3500` | Dapr sidecar HTTP port |
+| `MOMA_MANAGEMENT_URL` | *(unset)* | MoMa management base URL (`http://moma-management:5000`). When set, each finished run's metrics are recorded there as a `SystemEvaluation` of the AP (see [Execution history](usage.md#execution-history)) |
 | `SYNC_EXECUTION_TIMEOUT_SECONDS` | `60` | How long `POST /aps/execute` blocks before returning 504 and pointing the caller at the async endpoint instead |
 | `ROOT_PATH` | `""` | API root path when behind a reverse proxy |
 
