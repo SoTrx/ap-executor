@@ -10,7 +10,7 @@ For each `Operator` node in the AP graph, in topological order (`ApInstance.iter
 2. **Resolve the operator** — `OperatorResolver.resolve(operator_name, operator_version)` (`services/operator_resolver/resolver.py`):
    - looks up a healthy instance in Consul by service name (`OperatorResolver.find_instance`);
    - fetches that instance's manifest at `GET {base_url}/.well-known/operator.yaml` (`fetch_manifest`, same file).
-3. **Bind datasets** — if the run names datasets (`ApInstance.datasets`) and the manifest binds an input to one, the executor writes the dataset's connection into that input (see [Dataset-bound inputs](#dataset-bound-inputs)).
+3. **Pass data nodes** — a node wired to the operator by an `input` edge without a mapping (a dataset, for instance) becomes the value of the declared input whose `type` is one of the node's labels (see [Data inputs](#data-inputs)).
 4. **Filter inputs to the manifest's declared contract** — `_filter_inputs` (`workflows/operator_execution.py`) drops any resolved input the manifest doesn't declare, and fills in declared defaults. If a required input (no default) is still missing, the operator fails at once with `missing required input(s): ...` and is not called. This is the only validation the executor does on inputs before calling the operator. An operator whose manifest sets `additional_inputs: true` additionally receives the undeclared ones (see below).
 5. **Dispatch via the manifest's declared execution mode** — `strategy_for(mode, protocol)` (`services/executor/strategies/__init__.py`) picks `HttpSyncExecutionStrategy` or `HttpAsyncPollingExecutionStrategy`, which calls the operator over HTTP.
 6. **Poll until done** (async operators only) — the orchestrator itself owns the polling cadence (`POLL_INTERVAL = 5s`, `workflows/ap_execution.py`), calling the `poll_operator_activity` activity on a Dapr timer until the handle reports `done`, or until the manifest's `max_duration_seconds` runs out. This is intentional: polling from inside the orchestrator (rather than blocking one activity call for the operator's whole duration) means a slow operator never ties up a worker slot, and each poll re-resolves nothing — it just re-checks the same job via the handle it already has.
@@ -49,7 +49,6 @@ class OperatorIOSpec(BaseModel):
     type: str
     required: bool = True
     default: Optional[Any] = None
-    dataset: Optional[DatasetBinding] = None  # inputs only, see below
 
 class OperatorManifest(BaseModel):
     manifest_version: str
@@ -63,38 +62,31 @@ class OperatorManifest(BaseModel):
 
 `inputs`/`outputs` here describe the operator's own contract (used for input filtering/defaults, see step 4 above); they should match — but are validated independently from — the `inputs`/`outputs` declared on the operator's node in the AP graph itself (used for dataflow wiring between operators, see below).
 
-### Dataset-bound inputs
+### Data inputs
 
-An operator that reads a database needs its connection, and a planned AP does not carry one: it is only compatible with the datasets it was planned for. The caller names those datasets in the execution request, by their moma-management ids:
-
-```json
-{"ap": {...}, "state": {...}, "datasets": ["1b71777c-ada0-560c-841f-8312e1f7e32d"]}
-```
-
-and the manifest marks the input that takes the connection:
+An input typed with a node label rather than a JSON type takes a whole node of the AP graph. The usual case is a database:
 
 ```yaml
 inputs:
-  - name: parameters
-    type: object
-    dataset:
-      format: db_info   # how to render the connection
-      key: db_info      # write it to parameters.db_info; omit to replace the whole input
+  - name: question
+    type: string
+  - name: db
+    type: RelationalDatabase
 ```
 
-Before calling the operator, the executor (`services/datasets/`):
+The AP carries the database node, wired to the operator by an `input` edge **without a mapping** (ap-management's `/plan` adds both):
 
-1. fetches each dataset from moma-management and reads its `dg:DatabaseConnection` node: host, port and database from `connectionString`, the schema from `schema` (default `public`). Datasets without one are skipped; exactly one must remain.
-2. adds the credentials from its own environment (`DATASET_DB_USERNAME` / `DATASET_DB_PASSWORD`, see [Configuration](configuration.md)). moma holds no secrets.
-3. renders the connection with the named format and writes it into the input. Other keys of an object input are kept; a value the caller sent at that place is replaced.
+```json
+{"from": "<RelationalDatabase node id>", "to": "<operator id>", "labels": ["input"]}
+```
 
-This happens inside the operator activity, so the credentials never enter Dapr's workflow history. A run without `datasets` is unchanged: the caller's own values are sent.
+Before calling the operator, the executor (`_bind_data_nodes`, `workflows/operator_execution.py`) writes that node into the input whose `type` is one of its labels, as it is in the graph (`{"id", "labels", "properties"}`):
 
-Formats live in `services/datasets/formats.py`. To support a new operator, add a function from `DatabaseConnection` to the shape it expects and register it in `FORMATS`:
+- A node no input is typed for is not sent. Operators that declare `nodes`/`edges` still see it there (ap-explanation reads its database this way).
+- Like a mapped edge, the node wins over a value the caller sent.
+- Two nodes that fit the same input fail the operator at once: the edge cannot say which one is meant.
 
-| Format | Shape | Used by |
-|---|---|---|
-| `db_info` | `{db_host, db_port, db_database, db_schema, db_username, db_pass}` | in-dataset-discovery `/text2sql` |
+The node holds no credentials. An operator that reads the database gets them from its own environment and finds the data from the node's properties (for a `RelationalDatabase`: the database `name` and its `schema`).
 
 ### `additional_inputs` — for operators whose input names aren't known until plan time
 
@@ -189,10 +181,11 @@ It must be connected to the AP root node by a `consist_of` edge, and — for a m
 {"from": "<downstream-op-id>", "to": "<upstream-op-id>", "labels": ["follows"]}
 ```
 
-A downstream operator's input can come from either:
+A downstream operator's input can come from:
 
 - **A caller-supplied parameter** — placed directly in `state[operator_id]` on the `ApInstance` at execution time; no edge needed.
 - **Another operator's output** — an `output` edge from the producing operator to an intermediate `ResultType` node, and an `input` edge from that `ResultType` node to the consuming operator, each carrying a `properties.mapping` of `{target_expr: source_expr}` (e.g. `{"to['inputs']['sql']": "from['outputs']['query']"}`) — see `fixtures/composed/06_07.json` for a full worked example. Values wired in this way override a same-named caller parameter.
+- **A data node** — an `input` edge without a mapping from a node such as a `RelationalDatabase`: the whole node goes to the input typed with its label (see [Data inputs](#data-inputs)).
 
 ## 4. Registering an operator with Consul
 

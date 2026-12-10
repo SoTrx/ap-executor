@@ -36,12 +36,11 @@ The request body is an AP instance:
 |---|---|
 | `ap` | The AP graph (`nodes`, `edges`) |
 | `state` | The caller's input values per operator: `{operator_id: {input: value}}`. ap-management's `/plan` returns `{operator_id: {"inputs": {input: value}}}`, which is accepted as is |
-| `datasets` | Optional. moma-management ids of the datasets the AP runs against, for operators that take a database connection (see [Dataset-bound inputs](operators.md#dataset-bound-inputs)) |
 
-A `/plan` response can therefore be executed directly, adding the datasets it was planned for:
+A `/plan` response can therefore be executed directly. The datasets it was planned for are already in its `ap`, as nodes wired to the operators that read them (see [Data inputs](operators.md#data-inputs)):
 
 ```bash
-jq '{ap, state, datasets: ["<dataset id>"]}' plan.json \
+jq '{ap, state}' plan.json \
   | curl -X POST http://localhost:5000/api/v1/aps/execute -H "Content-Type: application/json" -d @-
 ```
 

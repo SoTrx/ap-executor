@@ -39,15 +39,9 @@ class ApInstance(BaseModel):
     ``{node_id: {name: value}}``. ap-management's ``/plan`` writes the same
     thing as ``{node_id: {"inputs": {name: value}}}``; that shape is accepted
     too, so a plan can be executed as it comes.
-
-    ``datasets`` are the moma-management ids of the datasets the AP runs
-    against (``/plan``'s ``dataset_ids``). A planned AP does not contain them;
-    operators whose manifest binds an input to a dataset get its connection
-    from here (see ``services/datasets``).
     """
     ap: AnalyticalPattern
     state: Dict[str, Dict[str, Any]] = {}
-    datasets: List[str] = []
 
     @field_validator("state", mode="before")
     @classmethod
@@ -179,6 +173,23 @@ class ApInstance(BaseModel):
                         resolved, target_path, producer_result[output_name])
 
         return resolved
+
+    def data_nodes(self, operator_id: str) -> List[Dict[str, Any]]:
+        """The nodes an ``input`` edge without a mapping feeds to this operator.
+
+        Such an edge passes its whole source node, a dataset for instance
+        (``RelationalDatabase -input-> Text to SQL``). Which input receives it
+        depends on the input types the operator declares, so the operator
+        activity, which has the manifest, picks it (``_bind_data_nodes``).
+        """
+        by_id = {str(n.id): n for n in self.ap.nodes}
+        return [
+            by_id[str(edge.from_)].model_dump(mode="json", by_alias=True)
+            for edge in self.ap.edges or []
+            if EdgeLabel.input in edge.labels and str(edge.to) == operator_id
+            and not (edge.properties and edge.properties.mapping)
+            and str(edge.from_) in by_id
+        ]
 
     def _output_index(self) -> Dict[Tuple[str, str], Tuple[str, str]]:
         """Map every ``output`` edge to ``(target_node, field) -> (producer_op, output_name)``.

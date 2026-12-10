@@ -119,7 +119,7 @@ def ap_execution_workflow(ctx: DaprWorkflowContext, instance: ApInstance):
                 operator_version=(operator.properties or {}).get("version"),
                 operator_labels=operator.labels,
                 inputs=op_inputs,
-                datasets=instance.datasets,
+                data_nodes=instance.data_nodes(op_id),
             )
 
             # Announce this operator as running before dispatching it. Doing it

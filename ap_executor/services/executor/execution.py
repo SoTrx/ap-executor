@@ -12,8 +12,8 @@ class OperatorInvocationInput(BaseModel):
     operator_version: Optional[str] = None
     operator_labels: List[str]
     inputs: Dict[str, Any]
-    # The run's datasets, for inputs the manifest binds to one.
-    datasets: List[str] = []
+    # Nodes passed whole by an unmapped input edge (ApInstance.data_nodes).
+    data_nodes: List[Dict[str, Any]] = []
 
 
 class OperatorStatus(str, Enum):

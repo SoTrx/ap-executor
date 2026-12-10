@@ -153,8 +153,8 @@ def test_sync_http_manifest_self_served(tmp_path):
     assert body["execution"] == {
         "mode": "sync", "protocol": "http", "endpoint": SYNC_EXECUTE_PATH,
         "auth": "none", "timeout_seconds": 40.0}
-    assert body["inputs"] == [{"name": "topic", "type": "string", "required": True, "default": None, "dataset": None}]
-    assert body["outputs"] == [{"name": config.output_name, "type": "string", "required": True, "default": None, "dataset": None}]
+    assert body["inputs"] == [{"name": "topic", "type": "string", "required": True, "default": None}]
+    assert body["outputs"] == [{"name": config.output_name, "type": "string", "required": True, "default": None}]
     # A static operator's declared inputs are its whole contract: the executor
     # must keep dropping everything else.
     assert body["additional_inputs"] is False
@@ -250,7 +250,7 @@ def test_instruction_mode_manifest_opts_into_additional_inputs(tmp_path):
     assert body["additional_inputs"] is True
     assert [i["name"] for i in body["inputs"]] == ["instruction"]
     assert body["outputs"] == [
-        {"name": "response", "type": "string", "required": True, "default": None, "dataset": None}]
+        {"name": "response", "type": "string", "required": True, "default": None}]
 
 
 def test_instruction_mode_rejects_template_naming_a_payload_input(tmp_path):

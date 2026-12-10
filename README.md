@@ -45,8 +45,7 @@ Copy `.env.example` to `.env` and fill in the values.
 | `DAPR_HTTP_PORT` | No | `3500` | Dapr sidecar HTTP port |
 | `SYNC_EXECUTION_TIMEOUT_SECONDS` | No | `60` | How long `POST /aps/execute` blocks before returning 504 and pointing the caller at the async endpoint |
 | `ROOT_PATH` | No | `""` | API root path when behind a reverse proxy |
-| `OIDC_TOKEN_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_SCOPE` | Only for operators with `execution.auth: bearer` | *(unset)*, scope `datagems` | Client-credentials token the executor sends to those operators (and to moma-management) |
-| `MOMA_MANAGEMENT_URL`, `DATASET_DB_USERNAME`, `DATASET_DB_PASSWORD` | Only for runs with `datasets` | *(unset)* | Where dataset-bound inputs read the connection, and the read-only database user added to it |
+| `OIDC_TOKEN_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_SCOPE` | Only for operators with `execution.auth: bearer` | *(unset)*, scope `datagems` | Client-credentials token the executor sends to those operators |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_SDK_DISABLED`, ... | No | OTLP to `localhost:4317` | Standard OpenTelemetry settings: both images start under `opentelemetry-instrument`. Set `OTEL_SDK_DISABLED=true` when no collector runs |
 
 Details for each: [Configuration](docs/docs/configuration.md).

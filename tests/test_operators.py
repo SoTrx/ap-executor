@@ -213,7 +213,7 @@ async def test_http_sync_strategy_start_error_raises():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body", [
     {"status": "error", "error": "unknown topic"},
-    # in-dataset-discovery's soft failures carry their reason in `message`.
+    # Some operators carry the reason of a soft failure in `message`.
     {"status": "error", "message": "unknown topic", "sql_query": ""},
 ])
 async def test_http_sync_strategy_error_status_in_200_body_is_a_failed_result(body):

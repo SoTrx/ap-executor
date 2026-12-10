@@ -13,14 +13,6 @@ from dapr.ext.workflow import WorkflowActivityContext
 
 from ap_executor.domain.ap_instance import AP_GRAPH_INPUT_KEYS
 from ap_executor.services.auth import TokenProvider
-from ap_executor.services.datasets import (
-    DatasetCatalog,
-    DatasetError,
-    MomaDatasetCatalog,
-    bind_datasets,
-    requires_dataset,
-)
-from ap_executor.services.executor.errors import OperatorExecutionError
 from ap_executor.services.executor.execution import OperatorInvocationInput
 from ap_executor.services.executor.execution_handle import ExecutionHandle
 from ap_executor.services.executor.strategies import strategy_for
@@ -33,6 +25,33 @@ def _missing_inputs(raw_inputs: Dict[str, Any], manifest: OperatorManifest) -> L
     """Declared inputs that are required, have no default, and got no value."""
     return [spec.name for spec in manifest.inputs
             if raw_inputs.get(spec.name) is None and spec.required and spec.default is None]
+
+
+def _bind_data_nodes(
+    inputs: Dict[str, Any], manifest: OperatorManifest, data_nodes: List[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """Give each data node to the declared input whose type is one of its labels.
+
+    ``RelationalDatabase -input-> Text to SQL`` fills Text to SQL's input of
+    type ``RelationalDatabase`` with the whole node. A node no input is typed
+    for is not sent (Explain SQL reads its database from ``nodes`` instead).
+    Like a mapped edge, the node wins over a value the caller sent.
+
+    Raises:
+        ValueError: if several nodes fit the same input: the AP would have to
+            say which one, and an unmapped edge cannot.
+    """
+    bound = dict(inputs)
+    for spec in manifest.inputs:
+        # shortcut: two inputs of the same type both get the same node; telling
+        # them apart needs a mapping on the edge, which no operator needs yet.
+        fits = [node for node in data_nodes if spec.type in node.get("labels", [])]
+        if len(fits) > 1:
+            ids = ", ".join(str(node.get("id")) for node in fits)
+            raise ValueError(f"input '{spec.name}' ({spec.type}) is fed by several nodes: {ids}")
+        if fits:
+            bound[spec.name] = fits[0]
+    return bound
 
 
 def _filter_inputs(raw_inputs: Dict[str, Any], manifest: OperatorManifest) -> Dict[str, Any]:
@@ -60,8 +79,6 @@ async def execute_operator_activity(
         [httpx.AsyncClient], OperatorResolver] = OperatorResolver.from_env,
     token_provider_factory: Callable[[],
                                      Optional[TokenProvider]] = TokenProvider.from_env,
-    dataset_catalog_factory: Callable[
-        [httpx.AsyncClient, Optional[TokenProvider]], DatasetCatalog] = MomaDatasetCatalog.from_env,
 ) -> dict:
     """
     Resolve an operator via Consul, fetch its manifest, and start its invocation.
@@ -72,8 +89,6 @@ async def execute_operator_activity(
         operator_resolver_factory: Factory for an OperatorResolver (default: Consul, from the environment)
         token_provider_factory: Factory for a TokenProvider, or None when the executor
             has no OIDC credentials configured (default: TokenProvider.from_env)
-        dataset_catalog_factory: Factory for the DatasetCatalog that dataset-bound
-            inputs are filled from (default: moma-management, from the environment)
     Returns:
         ExecutionHandle as a dict, to be passed back to the orchestrator for polling
     """
@@ -96,18 +111,11 @@ async def execute_operator_activity(
                 "requires a bearer token but the executor has no OIDC credentials configured"),
                 resolved)
 
-        # Inputs the manifest binds to a dataset get its connection, which the
-        # AP itself does not carry (services/datasets). Done here rather than in
-        # the workflow so the credentials never enter Dapr's workflow history.
-        inputs = inp.inputs
-        if inp.datasets and requires_dataset(manifest):
-            try:
-                inputs = await bind_datasets(
-                    inputs, manifest, inp.datasets,
-                    dataset_catalog_factory(http, token_provider),
-                )
-            except DatasetError as e:
-                raise OperatorExecutionError(manifest.operator, str(e)) from e
+        # Only the manifest knows the input types a data node can fill.
+        try:
+            inputs = _bind_data_nodes(inp.inputs, manifest, inp.data_nodes)
+        except ValueError as e:
+            return _stamp(failed(str(e)), resolved)
 
         missing = _missing_inputs(inputs, manifest)
         if missing:

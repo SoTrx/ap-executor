@@ -3,33 +3,12 @@ from typing import Annotated, Any, List, Literal, Optional, Union
 from pydantic import BaseModel, Field
 
 
-class DatasetBinding(BaseModel):
-    """Asks the executor to fill an input from the dataset the AP runs against.
-
-    An operator that reads a database needs its connection details, which a
-    planned AP does not carry. With this on an input, the executor looks the
-    run's dataset up and writes its connection into the input, rendered in the
-    operator's own shape::
-
-        inputs:
-          - name: parameters
-            type: object
-            dataset:
-              format: db_info   # how to render it, see services/datasets/formats.py
-              key: db_info      # write it under parameters.db_info
-    """
-    format: str
-    # Without a key, the rendered connection becomes the whole input.
-    key: Optional[str] = None
-
-
 class OperatorIOSpec(BaseModel):
     """A single declared operator input or output."""
     name: str
     type: str
     required: bool = True
     default: Optional[Any] = None
-    dataset: Optional[DatasetBinding] = None
 
 
 # Auth is a property of the operator, so it is declared in the operator's own
@@ -43,7 +22,7 @@ OperatorAuth = Literal["none", "bearer"]
 # in the http strategies, so every manifest that doesn't set this keeps the
 # exact same behaviour. An LLM-backed operator's response time is dominated by
 # the model call itself and can legitimately run well past 30s regardless of how
-# simple the request is - see the deployment repo's in-dataset-discovery README.
+# simple the request is.
 _DEFAULT_TIMEOUT_SECONDS = 30.0
 
 
