@@ -1,4 +1,2 @@
 ## Features
-- Execution history in MoMa: with `MOMA_MANAGEMENT_URL` set, each finished run is posted to MoMa as a `SystemEvaluation` of its AP (`POST /aps/{id}/evaluations`), with its status, start time, duration and per-operator durations and errors. Best effort: an AP MoMa does not hold is logged, never fails the run. See `docs/docs/usage.md#execution-history`.
-- Durations: results carry `ap_id`, `started_at` and `duration_seconds`, and each operator its `duration_seconds`.
-- Run ids (`task_id`, `workflow_instance_id`) are standard UUIDs, the `executionId` MoMa expects.
+- Data inputs accept moma's parent data types: an operator input typed `StructuredData` takes a `RelationalDatabase`, `CsvSet`, `JSONSet` or `XMLSet` node, and `UnstructuredData` a `TextSet`, `PDFSet`, `ImageSet` or `VideoSet` node. One input can then serve a database or a set of CSV files. See `docs/docs/operators.md#data-inputs`.

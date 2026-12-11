@@ -10,7 +10,7 @@ For each `Operator` node in the AP graph, in topological order (`ApInstance.iter
 2. **Resolve the operator** — `OperatorResolver.resolve(operator_name, operator_version)` (`services/operator_resolver/resolver.py`):
    - looks up a healthy instance in Consul by service name (`OperatorResolver.find_instance`);
    - fetches that instance's manifest at `GET {base_url}/.well-known/operator.yaml` (`fetch_manifest`, same file).
-3. **Pass data nodes** — a node wired to the operator by an `input` edge without a mapping (a dataset, for instance) becomes the value of the declared input whose `type` is one of the node's labels (see [Data inputs](#data-inputs)).
+3. **Pass data nodes** — a node wired to the operator by an `input` edge without a mapping (a dataset, for instance) becomes the value of the declared input whose `type` is one of the node's labels, or a parent type of it (see [Data inputs](#data-inputs)).
 4. **Filter inputs to the manifest's declared contract** — `_filter_inputs` (`workflows/operator_execution.py`) drops any resolved input the manifest doesn't declare, and fills in declared defaults. If a required input (no default) is still missing, the operator fails at once with `missing required input(s): ...` and is not called. This is the only validation the executor does on inputs before calling the operator. An operator whose manifest sets `additional_inputs: true` additionally receives the undeclared ones (see below).
 5. **Dispatch via the manifest's declared execution mode** — `strategy_for(mode, protocol)` (`services/executor/strategies/__init__.py`) picks `HttpSyncExecutionStrategy` or `HttpAsyncPollingExecutionStrategy`, which calls the operator over HTTP.
 6. **Poll until done** (async operators only) — the orchestrator itself owns the polling cadence (`POLL_INTERVAL = 5s`, `workflows/ap_execution.py`), calling the `poll_operator_activity` activity on a Dapr timer until the handle reports `done`, or until the manifest's `max_duration_seconds` runs out. This is intentional: polling from inside the orchestrator (rather than blocking one activity call for the operator's whole duration) means a slow operator never ties up a worker slot, and each poll re-resolves nothing — it just re-checks the same job via the handle it already has.
@@ -80,7 +80,9 @@ The AP carries the database node, wired to the operator by an `input` edge **wit
 {"from": "<RelationalDatabase node id>", "to": "<operator id>", "labels": ["input"]}
 ```
 
-Before calling the operator, the executor (`_bind_data_nodes`, `workflows/operator_execution.py`) writes that node into the input whose `type` is one of its labels, as it is in the graph (`{"id", "labels", "properties"}`):
+Before calling the operator, the executor (`_bind_data_nodes`, `workflows/operator_execution.py`) writes that node into the input whose `type` is one of its labels, as it is in the graph (`{"id", "labels", "properties"}`).
+
+The type can also be one of moma's parent data types, which no node carries as a label: `StructuredData` takes a `RelationalDatabase`, `CsvSet`, `JSONSet` or `XMLSet` node, `UnstructuredData` a `TextSet`, `PDFSet`, `ImageSet` or `VideoSet` node (`ap_executor/domain/data_types.py`). An operator that reads several kinds of dataset declares one such input and looks at the node's labels, as Text to SQL and Execute SQL do with `source: StructuredData`.
 
 - A node no input is typed for is not sent. Operators that declare `nodes`/`edges` still see it there (ap-explanation reads its database this way).
 - Like a mapped edge, the node wins over a value the caller sent.
@@ -185,7 +187,7 @@ A downstream operator's input can come from:
 
 - **A caller-supplied parameter** — placed directly in `state[operator_id]` on the `ApInstance` at execution time; no edge needed.
 - **Another operator's output** — an `output` edge from the producing operator to an intermediate `ResultType` node, and an `input` edge from that `ResultType` node to the consuming operator, each carrying a `properties.mapping` of `{target_expr: source_expr}` (e.g. `{"to['inputs']['sql']": "from['outputs']['query']"}`) — see `fixtures/composed/06_07.json` for a full worked example. Values wired in this way override a same-named caller parameter.
-- **A data node** — an `input` edge without a mapping from a node such as a `RelationalDatabase`: the whole node goes to the input typed with its label (see [Data inputs](#data-inputs)).
+- **A data node** — an `input` edge without a mapping from a node such as a `RelationalDatabase`: the whole node goes to the input typed with its label or a parent type (see [Data inputs](#data-inputs)).
 
 ## 4. Registering an operator with Consul
 

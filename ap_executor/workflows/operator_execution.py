@@ -12,6 +12,7 @@ import httpx
 from dapr.ext.workflow import WorkflowActivityContext
 
 from ap_executor.domain.ap_instance import AP_GRAPH_INPUT_KEYS
+from ap_executor.domain.data_types import accepts
 from ap_executor.services.auth import TokenProvider
 from ap_executor.services.executor.execution import OperatorInvocationInput
 from ap_executor.services.executor.execution_handle import ExecutionHandle
@@ -30,10 +31,10 @@ def _missing_inputs(raw_inputs: Dict[str, Any], manifest: OperatorManifest) -> L
 def _bind_data_nodes(
     inputs: Dict[str, Any], manifest: OperatorManifest, data_nodes: List[Dict[str, Any]]
 ) -> Dict[str, Any]:
-    """Give each data node to the declared input whose type is one of its labels.
+    """Give each data node to the declared input of its type, or of a parent type.
 
     ``RelationalDatabase -input-> Text to SQL`` fills Text to SQL's input of
-    type ``RelationalDatabase`` with the whole node. A node no input is typed
+    type ``RelationalDatabase``, or of type ``StructuredData``, with the whole node. A node no input is typed
     for is not sent (Explain SQL reads its database from ``nodes`` instead).
     Like a mapped edge, the node wins over a value the caller sent.
 
@@ -45,7 +46,7 @@ def _bind_data_nodes(
     for spec in manifest.inputs:
         # shortcut: two inputs of the same type both get the same node; telling
         # them apart needs a mapping on the edge, which no operator needs yet.
-        fits = [node for node in data_nodes if spec.type in node.get("labels", [])]
+        fits = [node for node in data_nodes if accepts(spec.type, node.get("labels", []))]
         if len(fits) > 1:
             ids = ", ".join(str(node.get("id")) for node in fits)
             raise ValueError(f"input '{spec.name}' ({spec.type}) is fed by several nodes: {ids}")

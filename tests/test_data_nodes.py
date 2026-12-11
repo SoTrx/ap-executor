@@ -91,6 +91,21 @@ def test_node_fills_the_input_of_its_type_and_wins_over_the_caller():
     assert bound == {"question": "q", "db": MATHE}
 
 
+@pytest.mark.parametrize("labels", [["RelationalDatabase", "Data"], ["CsvSet", "Data"]])
+def test_a_parent_type_takes_any_of_its_subtypes(labels):
+    node = {**MATHE, "labels": labels}
+    any_tables = TEXT_TO_SQL.model_copy(update={"inputs": [
+        TEXT_TO_SQL.inputs[0], TEXT_TO_SQL.inputs[1].model_copy(update={"type": "StructuredData"})]})
+    assert _bind_data_nodes({}, any_tables, [node]) == {"db": node}
+
+
+def test_a_parent_type_does_not_take_another_branch():
+    pdfs = {**MATHE, "labels": ["PDFSet", "Data"]}
+    any_tables = TEXT_TO_SQL.model_copy(update={"inputs": [
+        TEXT_TO_SQL.inputs[1].model_copy(update={"type": "StructuredData"})]})
+    assert _bind_data_nodes({}, any_tables, [pdfs]) == {}
+
+
 def test_node_no_input_is_typed_for_is_not_sent():
     explain = TEXT_TO_SQL.model_copy(update={"inputs": TEXT_TO_SQL.inputs[:1]})
     assert _bind_data_nodes({"question": "q"}, explain, [MATHE]) == {"question": "q"}
